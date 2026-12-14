@@ -157,6 +157,18 @@ CONTROL_CHECK_SEC = 60
 _CONTROL_LOCK = threading.Lock()
 
 
+def _cloud_mode(book):
+    """'감시제어' 탭에 [운영 방식 | 클라우드] 가 있으면 True. 못 읽으면 False(예전처럼 exe 로 감시)."""
+    try:
+        ws = book.worksheet(CONTROL_TAB)
+        for r in ws.get_all_values():
+            if len(r) > 1 and r[0].strip() == "운영 방식" and r[1].strip() == "클라우드":
+                return True
+    except Exception:
+        pass
+    return False
+
+
 class ArticleGone(Exception):
     """삭제되었거나 존재하지 않는 글"""
 
@@ -555,6 +567,12 @@ class CafeMonitor:
             client = gspread.authorize(creds)
             sheet = client.open_by_url(self.url)
             cafe_sheet = sheet.worksheet(self.sheet_name)
+            # v1.0.11: 클라우드(구글 Apps Script)로 옮긴 뒤에는 exe 가 시트에 쓰지 않는다(이중 기록 방지).
+            #   '감시제어' 탭에 [운영 방식 | 클라우드] 줄이 있으면 클라우드 운영 중.
+            if _cloud_mode(sheet):
+                self.log("☁ 지금은 클라우드(구글)에서 감시 중이라 exe 는 실행하지 않습니다. 정지/실행은 웹 대시보드 버튼으로 하세요.")
+                self.status_callback(f"[{self.sheet_name}] 클라우드 운영 중 — exe 는 쉬는 중")
+                return
             self.sheet = cafe_sheet
             self.book = sheet
             self._set_command('실행')   # 프로그램을 직접 켰다 = 실행하겠다는 뜻

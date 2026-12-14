@@ -29,7 +29,16 @@ const TABS = [
 const CONTROL_TAB = '감시제어';
 const CONTROLLABLE = ['카페', '카페(자동)'];
 
-function doGet() {
+function doGet(e) {
+  // 클라우드 감시 켜기/끄기/상태: ?cloud=start|stop|status&key=CLOUD_KEY (Secret.js — 깃허브에 안 올라감)
+  const q = (e && e.parameter) || {};
+  if (q.cloud && typeof CLOUD_KEY !== 'undefined' && q.key === CLOUD_KEY) {
+    let out;
+    if (q.cloud === 'start') out = cloudStart();
+    else if (q.cloud === 'stop') out = cloudStop();
+    else out = { trigger: cloudRunning_(), state: JSON.parse(PropertiesService.getScriptProperties().getProperty('cloud_state') || '{}') };
+    return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+  }
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('커뮤니티 댓글 대시보드')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -208,7 +217,7 @@ function monitorStatus_(d1, staleMin) {
   if (/중지됨|종료됨/.test(text)) return { st: 'off', why: text.split('\n')[0], mins: mins };
   if (mins == null || mins > staleMin) return { st: 'stale', mins: mins };
   if (/일시정지/.test(text)) return { st: 'off', why: '일시정지 (대시보드에서 정지)', mins: mins };
-  if (/크롬 재시도/.test(text)) return { st: 'chrome', why: text.split('\n')[0], mins: mins };
+  if (/크롬 재시도|읽기 실패/.test(text)) return { st: 'chrome', why: text.split('\n')[0], mins: mins };
   return { st: 'on', mins: mins };
 }
 

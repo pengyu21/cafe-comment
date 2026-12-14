@@ -1,10 +1,10 @@
 {
-  "version": "1.0.10",
-  "notes": "API로 읽기(크롬은 실패 글만)·글 사이 5초·시트 쓰기 묶음·대시보드 정지/실행",
+  "version": "1.0.11",
+  "notes": "클라우드 운영 중이면 exe는 시트에 쓰지 않음(이중 기록 방지)",
   "files": [
     {
       "name": "cafecomment.py",
-      "sha256": "e7160e7558a948014410e0093e2c793aa3e29edf71bf44cda52f115713b0242b"
+      "sha256": "672c8cece9697eb2d936329e802ed5ab3b78c9907fd498df04174f9f831ce62b"
     }
   ]
 }
