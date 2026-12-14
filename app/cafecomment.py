@@ -101,6 +101,25 @@ COMMAND_TIMEOUT = 60     # 크롬에 보내는 명령 하나의 최대 대기(�
 QUIT_TIMEOUT = 15        # 크롬 정상 종료를 기다리는 시간. 넘으면 프로세스째 강제 종료
 _NO_WINDOW = 0x08000000  # taskkill 실행 시 검은 창이 뜨지 않게
 
+# ── 크롬 가볍게 (v1.0.9) ──────────────────────────────────────────
+# 느린 PC 에서 크롬이 60초 안에 못 떠서 'DevToolsActivePort file doesn't exist' 로 실패했다.
+#  ① 프로필 재사용: 매번 빈 프로필을 새로 만들지 않고 감시기마다 정해진 폴더를 다시 쓴다
+#     (exe 가 공유 폴더에 있어도 느려지지 않게 PC 의 로컬 폴더에 둔다)
+#  ② 이미지 끄기 · 페이지는 본문(DOM)까지만 기다리기(eager) — 광고·이미지 로딩을 안 기다림
+#  ③ 크롬 백그라운드 기능(동기화·번역·확장 등) 끄기
+#  ④ 감시기 두 개가 크롬을 동시에 띄우지 않고 한 번에 하나씩
+PROFILE_ROOT = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "CafeComment")
+_CHROME_START_LOCK = threading.Lock()
+LIGHT_ARGS = [
+    "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
+    "--blink-settings=imagesEnabled=false", "--disable-extensions", "--disable-sync",
+    "--disable-background-networking", "--disable-default-apps", "--disable-component-update",
+    "--no-first-run", "--no-default-browser-check", "--mute-audio", "--window-size=1280,900",
+    # 페이지마다 프로세스를 따로 띄우지 않도록 사이트 격리를 끄고, 렌더러를 2개로 제한한다(테스트에서 가장 가볍고 빨랐음)
+    "--disable-site-isolation-trials", "--renderer-process-limit=2",
+    "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,IsolateOrigins,site-per-process",
+]
+
 # 실행 PC 이름 — D1 상태 맨 끝 줄에 'PC: 이름' 으로 붙인다.
 # 감시기를 다른 PC 에서 켜 두는 일이 많아 통합 대시보드에서 어느 PC 인지 보여주기 위함.
 # (첫 줄·'업데이트 시각' 줄은 그대로라 웹 대시보드·텔레그램 판정에는 영향 없음)
@@ -175,17 +194,26 @@ class CafeMonitor:
     def initialize_driver(self):
         self.cleanup_driver()
         chrome_options = Options()
-        chrome_options.add_argument('--headless')
-        chrome_options.add_argument("--disable-gpu")
-        chrome_options.add_argument("--no-sandbox")
-        chrome_options.add_argument("--disable-dev-shm-usage")
+        for arg in LIGHT_ARGS:
+            chrome_options.add_argument(arg)
+        chrome_options.page_load_strategy = "eager"   # 본문까지만 기다림(이미지·광고 X)
+        chrome_options.add_experimental_option(
+            "prefs", {"profile.managed_default_content_settings.images": 2})
+        profile = os.path.join(PROFILE_ROOT, f"chrome_profile_{self.monitor_id}")
+        if not getattr(self, "_fresh_profile", False):
+            try:
+                os.makedirs(profile, exist_ok=True)
+                chrome_options.add_argument(f"--user-data-dir={profile}")
+            except Exception:
+                pass   # 폴더를 못 만들면 예전처럼 임시 프로필로
         # 네이버가 'HeadlessChrome' User-Agent 요청을 차단하므로 일반 크롬 UA로 위장
         chrome_options.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
         # 서비스(chromedriver)를 직접 만들어 둔다 — 크롬 시작이 실패해도 그 프로세스를 찾아 정리하려고.
         # (예전엔 시작 실패 때 반쯤 뜬 크롬이 그대로 남아, 재시도할 때마다 쌓여 PC 가 점점 느려졌다)
         service = Service()
         try:
-            self.driver = webdriver.Chrome(service=service, options=chrome_options)
+            with _CHROME_START_LOCK:   # 감시기끼리 크롬을 동시에 띄우지 않게 한 번에 하나씩
+                self.driver = webdriver.Chrome(service=service, options=chrome_options)
             self.driver.implicitly_wait(2)
             self.driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT)
             self.driver.set_script_timeout(30)
@@ -197,6 +225,9 @@ class CafeMonitor:
             proc = getattr(service, 'process', None)
             if proc is not None and self._kill_tree(proc.pid):
                 self.log("시작하다 멈춘 크롬을 정리했습니다")
+            # 프로필 폴더가 잠겨 있거나 망가졌으면 다음 시도는 예전처럼 임시 프로필로
+            if "user data directory" in str(e).lower() or "devtoolsactiveport" in str(e).lower():
+                self._fresh_profile = True
             raise e
 
     @staticmethod
@@ -450,7 +481,9 @@ class CafeMonitor:
             
             try:
                 self.driver.get(url_val)
-                self.driver.switch_to.frame("cafe_main")
+                # 페이지를 본문까지만 기다리므로(eager) 글 영역(iframe)이 붙을 때까지 기다렸다 들어간다
+                WebDriverWait(self.driver, 15).until(
+                    EC.frame_to_be_available_and_switch_to_it("cafe_main"))
                 
                 # 최신순 댓글 정렬 버튼
                 try:
