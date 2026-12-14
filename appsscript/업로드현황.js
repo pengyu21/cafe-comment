@@ -111,9 +111,15 @@ function uploadStatus_() {
   const logs = [];
   let lastLogAt = null;
   const lg = ss.getSheetByName(UP_LOG_TAB);
+  // 수식 칸 때문에 getLastRow() 가 실제 기록보다 아래로 잡힌다 → 프로그램처럼 B열(이름) 기준으로 마지막 기록을 찾는다
+  let lgLast = 0;
   if (lg && lg.getLastRow() >= 1) {
-    const n = Math.min(lg.getLastRow(), 15);
-    lg.getRange(lg.getLastRow() - n + 1, 2, n, 7).getDisplayValues().forEach(function (r) {
+    const col = lg.getRange(1, 2, lg.getLastRow(), 1).getDisplayValues();
+    for (let k = col.length - 1; k >= 0; k--) { if (String(col[k][0]).trim()) { lgLast = k + 1; break; } }
+  }
+  if (lgLast >= 2) {
+    const n = Math.min(lgLast - 1, 15);
+    lg.getRange(lgLast - n + 1, 2, n, 7).getDisplayValues().forEach(function (r) {
       if (!r[0] && !r[6]) return;
       const ok = /^https?:\/\//.test(String(r[5]).trim());
       logs.push({ name: r[0], cafe: r[2], board: r[3], ok: ok, url: ok ? String(r[5]).trim() : '', reason: ok ? '' : r[5], at: r[6] });
