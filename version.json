@@ -1,10 +1,10 @@
 {
-  "version": "1.0.3",
-  "notes": "",
+  "version": "1.0.4",
+  "notes": "크롬 멈춤 자동 복구(시간제한·강제종료) + 로그 제한(파일 2MB×3, 화면 300줄, 반복 묶기)",
   "files": [
     {
       "name": "cafecomment.py",
-      "sha256": "e782d3f5173cb93bdba742ce815fb9b03650cbdaaafbbb138b4cf5bf8c23df4c"
+      "sha256": "0beed1a6d12eb2dc606b336af8395499c66d636944ed8229900f0536161be817"
     }
   ]
 }

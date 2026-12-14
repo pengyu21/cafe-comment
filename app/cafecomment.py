@@ -3,8 +3,12 @@ from tkinter import ttk, scrolledtext, messagebox
 import threading
 import json
 import os
+import re
+import queue
+import subprocess
 import time
 import logging
+from logging.handlers import RotatingFileHandler
 from datetime import datetime
 from pytz import timezone
 import gspread
@@ -30,9 +34,52 @@ def _read_version():
         return ""
 APP_VERSION = _read_version()
 
-# 로깅 설정
-logging.basicConfig(filename='comment_log.txt', level=logging.INFO, 
-                    format='%(asctime)s - %(message)s')
+# ── 로그 제한 ─────────────────────────────────────────────────────
+# 예전엔 comment_log.txt 가 끝없이 커졌다(75MB·150만 줄 실측) — 크롬이 굳으면
+# 셀레니움 내부 재시도 경고와 같은 오류가 몇 초마다 쌓였기 때문.
+LOG_FILE = 'comment_log.txt'
+LOG_MAX_BYTES = 2 * 1024 * 1024   # 파일 하나 최대 2MB
+LOG_BACKUPS = 2                   # comment_log.txt.1 · .2 까지만 보관 (최대 약 6MB)
+LOG_MSG_MAX = 300                 # 한 줄 최대 글자 수 (셀레니움 Stacktrace 같은 긴 오류는 자른다)
+LOG_REPEAT_SEC = 300              # 같은 메시지는 5분 동안 한 번만 남기고 반복 횟수로 요약
+UI_LOG_LINES = 300                # 화면 로그 칸 하나에 남길 최대 줄 수
+UI_POLL_MS = 300                  # 화면이 쌓인 로그를 가져오는 주기
+
+def _trim_old_log():
+    """옛 버전이 키워 놓은 거대한 로그 파일은 끝부분 1MB 만 남긴다."""
+    try:
+        if os.path.getsize(LOG_FILE) > LOG_MAX_BYTES * 3:
+            with open(LOG_FILE, 'rb') as f:
+                f.seek(-1024 * 1024, os.SEEK_END)
+                tail = f.read()
+            with open(LOG_FILE, 'wb') as f:
+                f.write("(이전 로그가 너무 커서 앞부분을 지웠습니다)\n".encode('utf-8'))
+                f.write(tail[tail.find(b'\n') + 1:])
+    except Exception:
+        pass
+
+_trim_old_log()
+_log_handler = RotatingFileHandler(LOG_FILE, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS,
+                                   encoding='utf-8', delay=True)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(message)s', handlers=[_log_handler])
+# 셀레니움·urllib3 내부 경고(Retrying … Read timed out 등)는 파일을 도배하므로 막는다
+for _name in ('urllib3', 'selenium', 'WDM', 'googleapiclient', 'google'):
+    logging.getLogger(_name).setLevel(logging.ERROR)
+
+# ── 크롬 시간 제한 ────────────────────────────────────────────────
+# 예전엔 크롬이 굳으면 명령 하나에 120초 × (재시도 3번) = 최대 8분씩 멈췄다.
+PAGE_LOAD_TIMEOUT = 40   # 페이지 열기 최대 대기(초)
+COMMAND_TIMEOUT = 60     # 크롬에 보내는 명령 하나의 최대 대기(초) — PAGE_LOAD_TIMEOUT 보다 커야 함
+QUIT_TIMEOUT = 15        # 크롬 정상 종료를 기다리는 시간. 넘으면 프로세스째 강제 종료
+_NO_WINDOW = 0x08000000  # taskkill 실행 시 검은 창이 뜨지 않게
+
+def _short(msg):
+    """로그 한 줄로 줄인다: 첫 줄만, 최대 LOG_MSG_MAX 글자."""
+    s = str(msg).strip()
+    first = s.split('\n', 1)[0]
+    if len(first) > LOG_MSG_MAX:
+        first = first[:LOG_MSG_MAX] + '…'
+    return first
 
 class CafeMonitor:
     def __init__(self, monitor_id, config, log_callback, status_callback):
@@ -48,15 +95,33 @@ class CafeMonitor:
         self.sheet_name = config.get(f'sheet_name_{monitor_id}', '')
         self.interval = config.get('interval', 90)
         self.checkpoint_file = f"checkpoint_{self.sheet_name}.txt"
+        # 같은 메시지 반복 묶기용
+        self._last_key = None
+        self._last_at = 0.0
+        self._repeat = 0
 
     def log(self, msg, simplified=False):
         timestamp = datetime.now().strftime("%H:%M:%S")
         if simplified:
-             self.log_callback(msg)
-        else:
-            logging.info(f"[Monitor {self.monitor_id}] {msg}")
-            if any(k in msg for k in ["오류", "대기", "시작", "성공", "중단", "시스템 시간", "인증", "키 정보", "실패", "재시도", "브라우저", "행부터", "쿼터", "에러"]):
-                 self.log_callback(f"[{timestamp}] {msg}")
+            self.log_callback(_short(msg))
+            return
+
+        msg = str(msg)
+        # 숫자(포트·세션·시각)만 다른 같은 오류는 하나로 본다
+        key = re.sub(r'[0-9a-f]{16,}|\d+', '#', msg.split('\n', 1)[0])
+        now = time.time()
+        if key == self._last_key and now - self._last_at < LOG_REPEAT_SEC:
+            self._repeat += 1
+            return
+        if self._repeat:
+            note = f"(직전 메시지가 {self._repeat}번 더 반복됨)"
+            logging.info(f"[Monitor {self.monitor_id}] {note}")
+            self.log_callback(f"[{timestamp}] {note}")
+        self._last_key, self._last_at, self._repeat = key, now, 0
+
+        logging.info(f"[Monitor {self.monitor_id}] {msg[:2000]}")
+        if any(k in msg for k in ["오류", "대기", "시작", "성공", "중단", "시스템 시간", "인증", "키 정보", "실패", "재시도", "브라우저", "행부터", "쿼터", "에러", "종료"]):
+            self.log_callback(f"[{timestamp}] {_short(msg)}")
 
     def get_credentials_path(self):
         if os.path.exists("service_account.json"):
@@ -81,9 +146,31 @@ class CafeMonitor:
         try:
             self.driver = webdriver.Chrome(options=chrome_options)
             self.driver.implicitly_wait(2)
+            self.driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT)
+            self.driver.set_script_timeout(30)
+            self._limit_command_wait(self.driver)
         except Exception as e:
             self.log(f"브라우저 초기화 실패: {e}")
+            self.cleanup_driver()
             raise e
+
+    @staticmethod
+    def _limit_command_wait(driver):
+        """크롬이 굳었을 때 명령 하나에 120초 × 재시도 3번씩 매달리지 않게 한다.
+        (셀레니움 버전마다 내부 구조가 달라 실패해도 그냥 넘어간다)"""
+        ce = getattr(driver, 'command_executor', None)
+        cfg = getattr(ce, '_client_config', None)
+        if cfg is None:
+            return
+        try:
+            import urllib3
+            cfg.timeout = COMMAND_TIMEOUT
+            cfg.init_args_for_pool_manager = {
+                "init_args_for_pool_manager": {"retries": urllib3.Retry(total=0, redirect=0)}}
+            if getattr(ce, '_conn', None) is not None:
+                ce._conn = ce._get_connection_manager()
+        except Exception:
+            pass
 
     def ensure_driver(self, sheet=None):
         """크롬이 뜰 때까지 재시도한다. 실패해도 감시를 멈추지 않는다.
@@ -111,10 +198,27 @@ class CafeMonitor:
         return False
 
     def cleanup_driver(self):
-        if self.driver:
-            try: self.driver.quit()
-            except: pass
-            self.driver = None
+        """크롬을 닫는다. 굳은 크롬은 quit() 에도 응답이 없어서(예전엔 여기서 수 분씩 멈춤)
+        QUIT_TIMEOUT 만 기다리고, 그래도 살아 있으면 chromedriver 와 딸린 크롬을 통째로 강제 종료한다."""
+        d, self.driver = self.driver, None
+        if not d:
+            return
+        proc = getattr(getattr(d, 'service', None), 'process', None)
+
+        def _quit():
+            try: d.quit()
+            except Exception: pass
+        t = threading.Thread(target=_quit, daemon=True)
+        t.start()
+        t.join(QUIT_TIMEOUT)
+
+        if proc is not None and proc.poll() is None:
+            try:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                               capture_output=True, timeout=20, creationflags=_NO_WINDOW)
+                self.log("응답 없는 크롬을 강제 종료했습니다")
+            except Exception:
+                pass
 
     def run(self):
         # 예상 못 한 오류가 나도 1분 뒤 처음부터 다시 시작한다 (중지 버튼을 누르기 전까지)
@@ -380,9 +484,11 @@ class CafeMonitor:
             except Exception as e:
                 err_str = str(e)
                 if "Symbols not available" in err_str or not err_str.strip():
-                    self.log("일시적인 브라우저 오류 (재시도 합니다)")
+                    self.log("일시적인 브라우저 오류 → 크롬 다시 시작")
+                elif 'receiving message from renderer' in err_str or 'timed out' in err_str.lower():
+                    self.log("크롬 응답 없음(시간 초과) → 크롬 다시 시작")
                 else:
-                    self.log(f"오류: {e}")
+                    self.log(f"오류: {e} → 크롬 다시 시작")
                 
                 time.sleep(2) # 잠시 대기
                 if not self.ensure_driver(cafe_sheet): return
@@ -474,9 +580,11 @@ class CafeCommentGUI:
         
         self.config_file = "comment_config.json"
         self.monitors = []
-        
+        self.ui_queue = queue.Queue()
+
         self.setup_ui()
         self.load_config()
+        self.root.after(UI_POLL_MS, self._drain_ui_queue)
 
     def setup_ui(self):
         style = ttk.Style()
@@ -591,17 +699,52 @@ class CafeCommentGUI:
         tk.Label(self.root, textvariable=self.status_var, bg="white", fg="#999999", 
                  font=("Malgun Gothic", 9), anchor="e").pack(side="bottom", fill="x", padx=20, pady=5)
 
-    def append_log(self, widget, msg):
+    # ── 화면 갱신은 반드시 화면(메인) 스레드에서만 ─────────────────
+    # 감시 스레드가 위젯을 직접 건드리면 Tk 가 굳어 '응답 없음'이 될 수 있다.
+    # 감시 스레드는 대기열에 넣기만 하고, 화면이 UI_POLL_MS 마다 한꺼번에 가져간다.
+    def post_log(self, idx, msg):
+        self.ui_queue.put(('log', idx, msg))
+
+    def post_status(self, s):
+        self.ui_queue.put(('status', None, s))
+
+    def _drain_ui_queue(self):
+        try:
+            lines = {1: [], 2: [], 3: []}
+            status = None
+            for _ in range(5000):  # 한 번에 너무 오래 붙잡지 않도록 상한
+                try:
+                    kind, idx, msg = self.ui_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if kind == 'status':
+                    status = msg
+                else:
+                    lines[idx].append(msg)
+            widgets = {1: self.log1, 2: self.log2, 3: self.log3}
+            for idx, ls in lines.items():
+                if ls:
+                    self.append_lines(widgets[idx], ls)
+            if status is not None:
+                self.status_var.set(status)
+        finally:
+            self.root.after(UI_POLL_MS, self._drain_ui_queue)
+
+    def append_lines(self, widget, lines):
+        # 한꺼번에 많이 쌓였으면 최근 것만 올린다
+        if len(lines) > UI_LOG_LINES:
+            skipped = len(lines) - UI_LOG_LINES
+            lines = [f"… (로그가 많아 {skipped}줄 생략)"] + lines[-UI_LOG_LINES:]
         widget.config(state="normal")
-        widget.insert(tk.END, msg + "\n")
-        
-        # Truncate
+        widget.insert(tk.END, "\n".join(lines) + "\n")
         num_lines = int(widget.index('end-1c').split('.')[0])
-        if num_lines > 400:
-            widget.delete('1.0', f'{num_lines - 400}.0')
-            
+        if num_lines > UI_LOG_LINES:
+            widget.delete('1.0', f'{num_lines - UI_LOG_LINES}.0')
         widget.see(tk.END)
         widget.config(state="disabled")
+
+    def append_log(self, widget, msg):
+        self.append_lines(widget, [msg])
 
     def load_config(self):
         if os.path.exists(self.config_file):
@@ -648,8 +791,8 @@ class CafeCommentGUI:
         # 시트 1
         if config['sheet_name_1']:
             m1 = CafeMonitor(1, config, 
-                             lambda m: self.root.after(0, self.append_log, self.log1, m),
-                             lambda s: self.status_var.set(s))
+                             lambda m: self.post_log(1, m),
+                             self.post_status)
             t1 = threading.Thread(target=m1.run, daemon=True)
             t1.start()
             self.monitors.append(m1)
@@ -659,8 +802,8 @@ class CafeCommentGUI:
         if config['sheet_name_2']:
             time.sleep(1) # 간격 살짝
             m2 = CafeMonitor(2, config, 
-                             lambda m: self.root.after(0, self.append_log, self.log2, m),
-                             lambda s: self.status_var.set(s))
+                             lambda m: self.post_log(2, m),
+                             self.post_status)
             t2 = threading.Thread(target=m2.run, daemon=True)
             t2.start()
             self.monitors.append(m2)
@@ -669,8 +812,8 @@ class CafeCommentGUI:
         if config['sheet_name_3']:
             time.sleep(1)
             m3 = CafeMonitor(3, config, 
-                             lambda m: self.root.after(0, self.append_log, self.log3, m),
-                             lambda s: self.status_var.set(s))
+                             lambda m: self.post_log(3, m),
+                             self.post_status)
             t3 = threading.Thread(target=m3.run, daemon=True)
             t3.start()
             self.monitors.append(m3)
