@@ -14,6 +14,7 @@ import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
@@ -180,16 +181,48 @@ class CafeMonitor:
         chrome_options.add_argument("--disable-dev-shm-usage")
         # 네이버가 'HeadlessChrome' User-Agent 요청을 차단하므로 일반 크롬 UA로 위장
         chrome_options.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
+        # 서비스(chromedriver)를 직접 만들어 둔다 — 크롬 시작이 실패해도 그 프로세스를 찾아 정리하려고.
+        # (예전엔 시작 실패 때 반쯤 뜬 크롬이 그대로 남아, 재시도할 때마다 쌓여 PC 가 점점 느려졌다)
+        service = Service()
         try:
-            self.driver = webdriver.Chrome(options=chrome_options)
+            self.driver = webdriver.Chrome(service=service, options=chrome_options)
             self.driver.implicitly_wait(2)
             self.driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT)
             self.driver.set_script_timeout(30)
             self._limit_command_wait(self.driver)
         except Exception as e:
             self.log(f"브라우저 초기화 실패: {e}")
-            self.cleanup_driver()
+            if self.driver is not None:
+                self.cleanup_driver()
+            proc = getattr(service, 'process', None)
+            if proc is not None and self._kill_tree(proc.pid):
+                self.log("시작하다 멈춘 크롬을 정리했습니다")
             raise e
+
+    @staticmethod
+    def _kill_tree(pid):
+        """chromedriver(pid)와 그 아래 크롬을 모두 강제 종료한다. 하나라도 끄면 True.
+        chromedriver 가 먼저 죽어 있어도 남은 크롬은 '부모 번호'로 찾아 끈다."""
+        killed = False
+        try:
+            r = subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                               capture_output=True, timeout=20, creationflags=_NO_WINDOW)
+            killed = r.returncode == 0
+        except Exception:
+            pass
+        try:
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"(Get-CimInstance Win32_Process -Filter 'ParentProcessId={int(pid)}').ProcessId"],
+                capture_output=True, text=True, timeout=30, creationflags=_NO_WINDOW)
+            for child in r.stdout.split():
+                if child.isdigit():
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", child],
+                                   capture_output=True, timeout=20, creationflags=_NO_WINDOW)
+                    killed = True
+        except Exception:
+            pass
+        return killed
 
     @staticmethod
     def _limit_command_wait(driver):
@@ -251,12 +284,8 @@ class CafeMonitor:
         t.join(QUIT_TIMEOUT)
 
         if proc is not None and proc.poll() is None:
-            try:
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                               capture_output=True, timeout=20, creationflags=_NO_WINDOW)
+            if self._kill_tree(proc.pid):
                 self.log("응답 없는 크롬을 강제 종료했습니다")
-            except Exception:
-                pass
 
     def run(self):
         # 예상 못 한 오류가 나도 1분 뒤 처음부터 다시 시작한다 (중지 버튼을 누르기 전까지)
