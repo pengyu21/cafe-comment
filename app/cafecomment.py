@@ -42,6 +42,7 @@ class CafeMonitor:
         self.status_callback = status_callback
         self.stop_event = threading.Event()
         self.driver = None
+        self.sheet = None  # 연결된 시트 탭 (중지 표시용)
         
         self.url = config.get('url', '')
         self.sheet_name = config.get(f'sheet_name_{monitor_id}', '')
@@ -127,6 +128,19 @@ class CafeMonitor:
                 if self.stop_event.wait(60):
                     break
         self.cleanup_driver()
+        if self.stop_event.is_set():
+            self.mark_stopped()
+
+    def mark_stopped(self, why="작업 중지됨"):
+        """D1 에 중지 표시 → 웹 대시보드·텔레그램 알림이 '꺼짐'으로 인식한다."""
+        if self.sheet is None or getattr(self, '_marked', False):
+            return
+        self._marked = True
+        try:
+            now_str = datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')
+            self.sheet.update('D1', f"{why}\n확인: {now_str}")
+        except Exception:
+            pass
 
     def run_logic(self):
         self.log("모니터링 시작 (초기화 중...)", simplified=False) 
@@ -166,6 +180,11 @@ class CafeMonitor:
             client = gspread.authorize(creds)
             sheet = client.open_by_url(self.url)
             cafe_sheet = sheet.worksheet(self.sheet_name)
+            self.sheet = cafe_sheet
+            try:
+                cafe_sheet.update('D1', f"감시 시작\n확인: {datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')}")
+            except Exception:
+                pass
             self.log(f"시트 '{self.sheet_name}' 연결 성공")
         except Exception as e:
             err_trace = traceback.format_exc()
@@ -668,4 +687,12 @@ class CafeCommentGUI:
 if __name__ == "__main__":
     root = tk.Tk()
     app = CafeCommentGUI(root)
+
+    def _on_close():
+        # 창을 닫으면 각 시트 D1 에 '프로그램 종료됨'을 남기고 끈다
+        for m in getattr(app, 'monitors', []):
+            m.stop_event.set()
+            m.mark_stopped("프로그램 종료됨")
+        root.destroy()
+    root.protocol("WM_DELETE_WINDOW", _on_close)
     root.mainloop()

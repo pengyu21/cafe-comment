@@ -1,10 +1,10 @@
 {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "notes": "",
   "files": [
     {
       "name": "cafecomment.py",
-      "sha256": "da685c598890a88ba5259b30b33d9b8b4ec0283e9b7e2e42b0d5d0cb8e4b9753"
+      "sha256": "e782d3f5173cb93bdba742ce815fb9b03650cbdaaafbbb138b4cf5bf8c23df4c"
     }
   ]
 }
