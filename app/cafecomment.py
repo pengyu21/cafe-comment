@@ -182,15 +182,16 @@ class CafeMonitor:
                 if attempt:
                     self.log(f"브라우저 재실행 성공 ({attempt + 1}번째 시도)")
                 return True
-            except Exception:
+            except Exception as e:
                 attempt += 1
                 wait = min(30 * attempt, 300)  # 30초, 60초, ... 최대 5분 간격
-                self.log(f"브라우저 실행 실패 {attempt}회째 → {wait}초 뒤 다시 시도")
+                reason = _short(e)[:120] or type(e).__name__
+                self.log(f"브라우저 실행 실패 {attempt}회째 → {wait}초 뒤 다시 시도 (이유: {reason})")
                 self.status_callback(f"[{self.sheet_name}] 크롬 재시도 대기 ({attempt}회)")
                 if sheet is not None:
                     try:
                         now_str = datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')
-                        sheet.update('D1', f"크롬 재시도 중 ({attempt}회 실패)\n확인: {now_str}")
+                        sheet.update('D1', f"크롬 재시도 중 ({attempt}회 실패)\n이유: {reason}\n확인: {now_str}")
                     except Exception:
                         pass
                 if self.stop_event.wait(wait):
