@@ -10,6 +10,7 @@
     --accent: #0d9488; --accent-soft: #e6f6f4;
     --crit: #d93036; --crit-soft: #fdecec;
     --new: #2563eb; --new-soft: #eef4ff;
+    --hot: #f2600c; --hot-soft: #fff4ec;            /* NEW 댓글 강조 */
     --c1: #2e9e5b; --c2: #c99400; --c3: #e0605a;   /* 시트 대시보드 탭 색: 성예사 초록 · 카페 노랑 · 카페(자동) 빨강 */
     --shadow: 0 1px 2px rgba(20,30,45,.04), 0 2px 8px rgba(20,30,45,.05);
     --radius: 12px; --hh: 72px; color-scheme: light;
@@ -21,6 +22,7 @@
       --accent: #2dd4bf; --accent-soft: #12312e;
       --crit: #ff6369; --crit-soft: #2a1a1c;
       --new: #6ea8ff; --new-soft: #17243a;
+      --hot: #ff8a3d; --hot-soft: #2e1f14;
       --shadow: 0 1px 2px rgba(0,0,0,.25), 0 2px 10px rgba(0,0,0,.3);
       color-scheme: dark;
     }
@@ -79,31 +81,37 @@
   .pill.ok { background: var(--accent-soft); color: var(--accent); }
   .pill.wait { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); }
   .pill.bad { background: var(--crit-soft); color: var(--crit); }
-  .col-status { color: var(--text-2); font-size: 12px; margin-top: 2px; min-height: 18px; }
-  .col-status.bad { color: var(--crit); font-weight: 600; }
-  .stats { display: flex; gap: 16px; margin-top: 8px; }
-  .stat b { font-size: 17px; font-variant-numeric: tabular-nums; margin-right: 3px; }
-  .stat span { font-size: 12px; color: var(--text-3); }
-  .stat.new b { color: var(--new); }
+  /* 칸 머리: 신규 · 스킵 / 작업 행 · 업데이트 시각 (시트 대시보드와 같은 정보만) */
+  .counts { display: flex; gap: 18px; margin-top: 8px; font-size: 14px; }
+  .counts b { font-size: 18px; font-variant-numeric: tabular-nums; margin: 0 2px 0 4px; }
+  .counts .c-new b { color: var(--hot); }
+  .counts .c-skip { color: var(--text-2); }
+  .status-line { color: var(--text-2); font-size: 12px; margin-top: 4px; line-height: 1.6; }
+  .status-line .v { color: var(--text); font-weight: 600; }
+  .status-line.bad, .status-line.bad .v { color: var(--crit); }
   .col-list { flex: 1; overflow-y: auto; min-height: 0; }
-  .post { padding: 9px 14px; border-bottom: 1px solid var(--border); }
-  .post.is-new { background: var(--new-soft); box-shadow: inset 3px 0 0 var(--new); }
+
+  /* 글 카드: 댓글이 주인공, 게시글은 아래에 작게 */
+  .post { padding: 10px 14px 9px; border-bottom: 1px solid var(--border); }
+  .post.is-new { background: var(--hot-soft); box-shadow: inset 3px 0 0 var(--hot); }
   .post.is-skip { opacity: .5; }
   .post.is-cur { box-shadow: inset 3px 0 0 var(--accent); }
-  .post-meta { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-3); min-width: 0; }
-  .post-meta .who { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rowno { font-variant-numeric: tabular-nums; color: var(--text-3); flex: none; }
-  .badge { font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 5px; flex: none; }
-  .badge.new { background: var(--new); color: #fff; }
+  .c-head { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-3); min-width: 0; }
+  .c-nick { font-weight: 700; color: var(--text); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-when { white-space: nowrap; }
+  .rowno { margin-left: auto; font-variant-numeric: tabular-nums; flex: none; }
+  .badge { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 5px; flex: none; letter-spacing: .3px; }
+  .badge.new { background: var(--hot); color: #fff; }
   .badge.cur { background: var(--accent); color: #fff; }
   .badge.skip { background: var(--surface-2); color: var(--text-3); border: 1px solid var(--border); }
-  .when { margin-left: auto; flex: none; white-space: nowrap; }
-  .post-title { display: block; font-weight: 600; text-decoration: none; margin: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .post-title:hover { text-decoration: underline; }
-  .post-cmt { display: flex; gap: 8px; align-items: flex-start; color: var(--text-2); font-size: 12px; }
-  .post-cmt .txt { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .post-cmt b { color: var(--text); font-weight: 600; margin-right: 4px; }
-  .nums { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .c-text { font-size: 14px; font-weight: 500; color: var(--text); margin: 3px 0 5px; line-height: 1.5;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
+  .c-text.none { font-size: 12px; font-weight: 400; color: var(--text-3); }
+  .p-line { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-3); min-width: 0; }
+  .p-line a { color: var(--text-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .p-line a:hover { text-decoration: underline; color: var(--text); }
+  .p-line .who { flex: none; white-space: nowrap; }
+  .p-line .cnt { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
   .col-empty { padding: 24px; text-align: center; color: var(--text-3); }
   .more { display: block; margin: 10px auto; }
 
@@ -120,8 +128,11 @@
   td.title a:hover { text-decoration: underline; }
   td .small { color: var(--text-3); font-size: 12px; }
   td.cmt { max-width: 360px; color: var(--text-2); }
-  tr.is-new td { background: var(--new-soft); }
-  tr.is-new td:first-child { box-shadow: inset 3px 0 0 var(--new); }
+  tr.is-new td { background: var(--hot-soft); }
+  tr.is-new td:first-child { box-shadow: inset 3px 0 0 var(--hot); }
+  td.cmt-main { min-width: 280px; }
+  td.cmt-main .t { font-size: 14px; font-weight: 500; color: var(--text); }
+  td.cmt-main .n { font-weight: 700; margin-right: 6px; }
   tr.is-skip { opacity: .5; }
   .nowrap { white-space: nowrap; }
   .tabdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
@@ -154,7 +165,6 @@
     <option value="cDate">최신 댓글순</option>
     <option value="row">시트 행 순서</option>
     <option value="cCount">댓글 많은 순</option>
-    <option value="hit">조회 많은 순</option>
     <option value="date">업로드 최신순</option>
   </select>
   <div class="spacer"></div>
@@ -180,6 +190,7 @@ var limits = {};
 function loadState() {
   var d = { view: 'board', q: '', onlyNew: false, hideSkip: true, sort: 'cDate' };
   try { var s = JSON.parse(localStorage.getItem('cafeDash') || '{}'); for (var k in s) if (k !== 'q') d[k] = s[k]; } catch (e) {}
+  if (['cDate', 'row', 'cCount', 'date'].indexOf(d.sort) < 0) d.sort = 'cDate';   // 없어진 정렬(조회순) 저장값 정리
   return d;
 }
 function saveState() { try { localStorage.setItem('cafeDash', JSON.stringify(state)); } catch (e) {} }
@@ -208,21 +219,45 @@ function ago(d) {
   return d.toLocaleDateString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' });
 }
 
-// D1 문구 해석 → 상태 + 지금 확인 중인 행
+function fmtTime(d) {   // 12-14 10:41 (올해가 아니면 25-08-29 10:41)
+  var k = new Date(d.getTime() + 9 * 3600000), p = function (x) { return ('0' + x).slice(-2); };
+  var thisYear = new Date(Date.now() + 9 * 3600000).getUTCFullYear();
+  return (k.getUTCFullYear() !== thisYear ? String(k.getUTCFullYear()).slice(2) + '-' : '') +
+    p(k.getUTCMonth() + 1) + '-' + p(k.getUTCDate()) + ' ' + p(k.getUTCHours()) + ':' + p(k.getUTCMinutes());
+}
+// 시각 + 'N일 전' (두 달 넘으면 'N일 전' 생략 — 날짜가 두 번 찍히지 않게)
+function whenText(d) {
+  if (!d) return '';
+  var a = ago(d);
+  return fmtTime(d) + (/전$|방금/.test(a) ? ' · ' + a : '');
+}
+
+// D1 문구 해석 → 상태 배지 + '작업 행' / '업데이트' 줄 + 지금 확인 중인 행
+//   감시기:  "60행 솔러버\n업데이트 시각: 2026-12-03 19:36"  /  "대기 중... \n남은 시간: 1분\n확인: …"
+//   성예사:  "업데이트 시각: 2026-12-14 10:41:32"
 function monitorState(d1, staleMin) {
   var text = String(d1 || '');
   var at = parseKst(text);
   var stale = at && (Date.now() - at.getTime()) / 60000 > (staleMin || STALE_MIN);
+  var upd = at ? fmtTime(at) + ' (' + ago(at) + ')' : '';
+  var s = { cls: 'ok', label: '정상', work: '', upd: upd, stale: stale, row: 0 };
+
   if (/대기\s*중/.test(text)) {
     var left = (text.match(/남은 시간:\s*(\d+)/) || [])[1];
-    if (stale) return { cls: 'bad', label: '멈춤 의심', desc: '대기 중 표시가 ' + ago(at) + '부터 바뀌지 않았어요' };
-    return { cls: 'wait', label: '대기 중', desc: (left ? '다음 확인까지 ' + left + '분' : '다음 사이클 대기') + (at ? ' · ' + ago(at) + ' 확인' : '') };
+    s.cls = 'wait'; s.label = '대기 중';
+    s.work = '대기 중' + (left ? ' · 남은 시간 ' + left + '분' : '');
+  } else {
+    var m = text.match(/(\d+)행\s*([^\n]*)/);
+    if (m) { s.row = +m[1]; s.work = m[1] + '행 ' + m[2].trim(); s.label = '작업 중'; }
   }
-  var row = (text.match(/(\d+)행/) || [])[1];
-  if (at && stale) return { cls: 'bad', label: '멈춤 의심', desc: (row ? row + '행' : '마지막 기록') + ' 이후 ' + ago(at).replace(' 전', '') + '째 기록이 없어요' };
-  if (at && row) return { cls: 'ok', label: '작업 중', desc: row + '행 확인 · ' + ago(at), row: +row };
-  if (at) return { cls: 'ok', label: '정상', desc: '마지막 업데이트 ' + ago(at) };   // 성예사처럼 시각만 적는 경우
-  return { cls: 'wait', label: '알 수 없음', desc: text ? text.replace(/\n/g, ' ') : '상태 기록 없음' };
+  if (!at && !s.work) { s.cls = 'wait'; s.label = '알 수 없음'; s.work = text.replace(/\n/g, ' ') || '상태 기록 없음'; }
+  if (stale) { s.cls = 'bad'; s.label = '멈춤 의심'; s.upd += ' · ' + ago(at).replace(' 전', '') + '째 기록 없음'; s.row = 0; }
+  return s;
+}
+// E1 "신규 댓글 (9개)" · G1 "스킵 개수 (14개)" 의 숫자 — 시트 대시보드와 같은 숫자를 보여준다
+function labelNum(label, fallback) {
+  var m = String(label || '').match(/(\d+)\s*개/);
+  return m ? +m[1] : fallback;
 }
 
 function load(force) {
@@ -234,7 +269,7 @@ function load(force) {
       DATA.all = [];
       DATA.tabs.forEach(function (t, i) {
         t.idx = i;
-        t.st = t.missing ? { cls: 'bad', label: '탭 없음', desc: '시트에서 이 탭을 찾지 못했어요' } : monitorState(t.status, t.staleMin);
+        t.st = t.missing ? { cls: 'bad', label: '탭 없음', work: '시트에서 이 탭을 찾지 못했어요', upd: '', stale: true } : monitorState(t.status, t.staleMin);
         t.posts.forEach(function (p) {
           p.tab = t.name; p.tabLabel = t.label || t.name; p.tabIdx = i;
           p._c = parseKst(p.cDate); p._d = parseKst(p.date);
@@ -292,9 +327,9 @@ function render() {
 // ── 3칸 보기 ──
 function renderBoard() {
   return '<div class="board">' + DATA.tabs.map(function (t) {
-    var live = t.posts.filter(function (p) { return !p.skip; });
-    var newCnt = live.filter(function (p) { return p.isNew; }).length;
-    var cmts = live.reduce(function (a, p) { return a + p.cCount; }, 0);
+    var newCnt = labelNum(t.newLabel, t.posts.filter(function (p) { return p.isNew && !p.skip; }).length);
+    var skipCnt = labelNum(t.skipLabel, t.posts.filter(function (p) { return p.skip; }).length);
+    var st = t.st;
     var rows = filtered(t.posts, true);
     var lim = limits[t.name] || PAGE;
     var list = rows.slice(0, lim).map(renderPost).join('') ||
@@ -302,12 +337,11 @@ function renderBoard() {
     if (rows.length > lim) list += '<button class="more" onclick="more(\'' + esc(t.name) + '\')">' + fmtNum(rows.length - lim) + '개 더 보기</button>';
     return '<section class="col" style="--cc:' + COLORS[t.idx % 3] + '">' +
       '<div class="col-head">' +
-        '<div class="col-title"><span class="col-name">' + esc(t.label || t.name) + '</span><span class="pill ' + t.st.cls + '">' + t.st.label + '</span></div>' +
-        '<div class="col-status' + (t.st.cls === 'bad' ? ' bad' : '') + '">' + esc(t.st.desc) + '</div>' +
-        '<div class="stats">' +
-          '<div class="stat new"><b>' + fmtNum(newCnt) + '</b><span>신규 댓글</span></div>' +
-          '<div class="stat"><b>' + fmtNum(live.length) + '</b><span>게시글</span></div>' +
-          '<div class="stat"><b>' + fmtNum(cmts) + '</b><span>총 댓글</span></div>' +
+        '<div class="col-title"><span class="col-name">' + esc(t.label || t.name) + '</span><span class="pill ' + st.cls + '">' + st.label + '</span></div>' +
+        '<div class="counts"><span class="c-new">🟢 신규 댓글<b>' + fmtNum(newCnt) + '</b>개</span><span class="c-skip">🟡 스킵<b>' + fmtNum(skipCnt) + '</b>개</span></div>' +
+        '<div class="status-line' + (st.stale ? ' bad' : '') + '">' +
+          (st.work ? '작업 행 ➡️ <span class="v">' + esc(st.work) + '</span><br>' : '') +
+          (st.upd ? '업데이트 ➡️ <span class="v">' + esc(st.upd) + '</span>' : '') +
         '</div>' +
       '</div>' +
       '<div class="col-list">' + list + '</div>' +
@@ -316,17 +350,21 @@ function renderBoard() {
 }
 
 function renderPost(p) {
-  var badges = (p.isNew ? '<span class="badge new">신규</span>' : '') +
+  var badges = (p.isNew ? '<span class="badge new">NEW</span>' : '') +
                (p.cur ? '<span class="badge cur">확인 중</span>' : '') +
                (p.skip ? '<span class="badge skip">스킵</span>' : '');
-  var when = state.sort === 'date' ? (p.date || '').replace(/\.\s*\d{1,2}:\d{2}$/, '') : (ago(p._c) || '');
+  var hasCmt = !!p.cNick;
+  var when = whenText(p._c);
+  // 1줄: [NEW] 댓글 단 사람 · 시각            2줄: 댓글 내용(크게)
+  // 3줄: 📄 게시글 제목 (작게, 누르면 카페 글) · 작성자 · 댓글 수
   return '<div class="post' + (p.isNew ? ' is-new' : '') + (p.skip ? ' is-skip' : '') + (p.cur && !p.isNew ? ' is-cur' : '') + '">' +
-    '<div class="post-meta"><span class="rowno">' + p.row + '행</span>' + badges +
-      '<span class="who">' + esc(p.name) + (p.nick ? ' · ' + esc(p.nick) : '') + '</span>' +
-      '<span class="when" title="최신 댓글 ' + esc(p.cDate) + '">' + esc(when) + '</span></div>' +
-    '<a class="post-title" href="' + esc(p.url) + '" title="' + esc(p.title) + '">' + esc(p.title || '(제목 없음)') + '</a>' +
-    '<div class="post-cmt"><span class="txt">' + (p.cNick ? '<b>' + esc(p.cNick) + '</b>' + esc(p.cText) : esc(p.cText || '-')) + '</span>' +
-      '<span class="nums">💬' + fmtNum(p.cCount) + ' · 👁' + fmtNum(p.hit) + '</span></div>' +
+    '<div class="c-head">' + badges +
+      (hasCmt ? '<span class="c-nick">' + esc(p.cNick) + '</span><span class="c-when">' + esc(when) + '</span>' : '') +
+      '<span class="rowno">' + p.row + '행</span></div>' +
+    '<div class="c-text' + (hasCmt ? '' : ' none') + '">' + esc(hasCmt ? p.cText : (p.cText || '댓글 없음')) + '</div>' +
+    '<div class="p-line">📄<a href="' + esc(p.url) + '" title="' + esc(p.title) + '">' + esc(p.title || '(제목 없음)') + '</a>' +
+      '<span class="who">· ' + esc(p.name) + '</span>' +
+      '<span class="cnt">💬' + fmtNum(p.cCount) + '</span></div>' +
   '</div>';
 }
 
@@ -335,19 +373,19 @@ function renderTable() {
   var rows = filtered(DATA.all, false);
   var lim = limits.__table || PAGE * 2;
   var body = rows.slice(0, lim).map(function (p) {
+    // 최신 댓글을 맨 앞 칸에 크게, 게시글은 뒤에
     return '<tr class="' + (p.isNew ? 'is-new ' : '') + (p.skip ? 'is-skip' : '') + '">' +
-      '<td class="nowrap"><span class="tabdot" style="background:' + COLORS[p.tabIdx % 3] + '"></span>' + esc(p.name) +
-        '<div class="small">' + esc(p.nick) + ' · ' + esc(p.tabLabel) + ' ' + p.row + '행</div></td>' +
-      '<td class="title"><a href="' + esc(p.url) + '">' + esc(p.title || '(제목 없음)') + '</a></td>' +
-      '<td class="nowrap hide-m">' + esc((p.date || '').replace(/\.\s*\d{1,2}:\d{2}$/, '')) + '</td>' +
-      '<td class="cmt">' + (p.cNick ? '<b>' + esc(p.cNick) + '</b> ' + esc(p.cText) + '<div class="small">' + esc(p.cDate) + '</div>' : '<span class="small">' + esc(p.cText || '-') + '</span>') + '</td>' +
+      '<td class="cmt-main">' + (p.isNew ? '<span class="badge new">NEW</span> ' : '') +
+        (p.cNick ? '<span class="n">' + esc(p.cNick) + '</span><span class="small">' + esc(p._c ? whenText(p._c) : p.cDate) + '</span><div class="t">' + esc(p.cText) + '</div>'
+                 : '<span class="small">' + esc(p.cText || '댓글 없음') + '</span>') + '</td>' +
+      '<td class="title"><a href="' + esc(p.url) + '">' + esc(p.title || '(제목 없음)') + '</a>' +
+        '<div class="small"><span class="tabdot" style="background:' + COLORS[p.tabIdx % 3] + '"></span>' + esc(p.tabLabel) + ' ' + p.row + '행 · ' + esc(p.name) + (p.nick ? ' · ' + esc(p.nick) : '') + '</div></td>' +
       '<td class="num">' + fmtNum(p.cCount) + '</td>' +
-      '<td class="num hide-m">' + fmtNum(p.hit) + '</td>' +
     '</tr>';
-  }).join('') || '<tr><td colspan="6" class="small" style="text-align:center;padding:24px">조건에 맞는 게시글이 없어요</td></tr>';
+  }).join('') || '<tr><td colspan="3" class="small" style="text-align:center;padding:24px">조건에 맞는 게시글이 없어요</td></tr>';
   var moreBtn = rows.length > lim ? '<button class="more" onclick="more(\'__table\')">' + fmtNum(rows.length - lim) + '개 더 보기</button>' : '';
   return '<div class="table-box"><table><thead><tr>' +
-      '<th>이름 / 닉네임 · ' + fmtNum(rows.length) + '건</th><th>제목</th><th class="hide-m">업로드</th><th class="cmt">최신 댓글</th><th class="num">댓글</th><th class="num hide-m">조회</th>' +
+      '<th>최신 댓글 · ' + fmtNum(rows.length) + '건</th><th>게시글</th><th class="num">댓글 수</th>' +
     '</tr></thead><tbody>' + body + '</tbody></table>' + moreBtn + '</div>';
 }
 
