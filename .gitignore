@@ -11,3 +11,7 @@ dist/
 build/
 __pycache__/
 *.pyc
+
+# 텔레그램 토큰
+Secret.js
+appsscript/Secret.js
