@@ -1,10 +1,10 @@
 {
-  "version": "1.0.6",
-  "notes": "긴급: exe에 없는 logging.handlers 제거(실행 오류 수정) + 배포 전 exe 모듈 검사",
+  "version": "1.0.7",
+  "notes": "시트 D1 상태 끝에 실행 PC 이름 기록(통합 대시보드 표시용)",
   "files": [
     {
       "name": "cafecomment.py",
-      "sha256": "44738a7f4faff57fb22c4dabf5ea351d578d9d268453e6378ddd939622291e2e"
+      "sha256": "98ac9e205ad0d41def499a5f8f505a02e206edc1dbcbdd7d92ae9681edcaaf5f"
     }
   ]
 }

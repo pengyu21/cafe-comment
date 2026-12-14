@@ -100,6 +100,16 @@ COMMAND_TIMEOUT = 60     # 크롬에 보내는 명령 하나의 최대 대기(�
 QUIT_TIMEOUT = 15        # 크롬 정상 종료를 기다리는 시간. 넘으면 프로세스째 강제 종료
 _NO_WINDOW = 0x08000000  # taskkill 실행 시 검은 창이 뜨지 않게
 
+# 실행 PC 이름 — D1 상태 맨 끝 줄에 'PC: 이름' 으로 붙인다.
+# 감시기를 다른 PC 에서 켜 두는 일이 많아 통합 대시보드에서 어느 PC 인지 보여주기 위함.
+# (첫 줄·'업데이트 시각' 줄은 그대로라 웹 대시보드·텔레그램 판정에는 영향 없음)
+PC_NAME = os.environ.get("COMPUTERNAME", "") or "PC 미상"
+
+
+def _with_pc(text):
+    return f"{text}\nPC: {PC_NAME}"
+
+
 def _short(msg):
     """로그 한 줄로 줄인다: 첫 줄만, 최대 LOG_MSG_MAX 글자."""
     s = str(msg).strip()
@@ -218,7 +228,7 @@ class CafeMonitor:
                 if sheet is not None:
                     try:
                         now_str = datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')
-                        sheet.update('D1', f"크롬 재시도 중 ({attempt}회 실패)\n이유: {reason}\n확인: {now_str}")
+                        sheet.update('D1', _with_pc(f"크롬 재시도 중 ({attempt}회 실패)\n이유: {reason}\n확인: {now_str}"))
                     except Exception:
                         pass
                 if self.stop_event.wait(wait):
@@ -270,7 +280,7 @@ class CafeMonitor:
         self._marked = True
         try:
             now_str = datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')
-            self.sheet.update('D1', f"{why}\n확인: {now_str}")
+            self.sheet.update('D1', _with_pc(f"{why}\n확인: {now_str}"))
         except Exception:
             pass
 
@@ -314,7 +324,7 @@ class CafeMonitor:
             cafe_sheet = sheet.worksheet(self.sheet_name)
             self.sheet = cafe_sheet
             try:
-                cafe_sheet.update('D1', f"감시 시작\n확인: {datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')}")
+                cafe_sheet.update('D1', _with_pc(f"감시 시작\n확인: {datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')}"))
             except Exception:
                 pass
             self.log(f"시트 '{self.sheet_name}' 연결 성공")
@@ -390,7 +400,7 @@ class CafeMonitor:
                         try:
                             # '확인' 시각은 웹 대시보드가 감시기 멈춤 여부를 판단하는 데 쓴다
                             now_str = datetime.now(seoul_timezone).strftime('%Y-%m-%d %H:%M')
-                            cafe_sheet.update('D1', f"대기 중... \n남은 시간: {mins_left}분\n확인: {now_str}")
+                            cafe_sheet.update('D1', _with_pc(f"대기 중... \n남은 시간: {mins_left}분\n확인: {now_str}"))
                         except: pass
                     
                     time.sleep(1)
@@ -494,7 +504,7 @@ class CafeMonitor:
                         
                         curr = datetime.now(seoul_timezone).strftime('%Y-%m-%d %H:%M')
                         msg = f"{start_row}행 {data['nickname']}\n업데이트 시각: {curr}"
-                        cafe_sheet.update('D1', msg)
+                        cafe_sheet.update('D1', _with_pc(msg))
                         
                         # 요청하신 로그 포맷: [시각] [행] [B열값] - 완료
                         log_time = datetime.now().strftime("%H:%M:%S")
