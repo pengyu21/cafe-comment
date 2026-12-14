@@ -113,6 +113,8 @@ const WATCH_MIN = 5;
 
 function tgSetup() {
   const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('TG_TOKEN') && typeof TG_TOKEN_DEFAULT !== 'undefined') props.setProperty('TG_TOKEN', TG_TOKEN_DEFAULT);
+  if (!props.getProperty('TG_CHAT') && typeof TG_CHAT_DEFAULT !== 'undefined') props.setProperty('TG_CHAT', TG_CHAT_DEFAULT);
   const token = props.getProperty('TG_TOKEN');
   if (!token) throw new Error('스크립트 속성에 TG_TOKEN 을 먼저 넣어 주세요');
   const res = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getUpdates', { muteHttpExceptions: true }).getContentText());
