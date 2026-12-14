@@ -39,6 +39,11 @@ function doGet(e) {
     else out = { trigger: cloudRunning_(), state: JSON.parse(PropertiesService.getScriptProperties().getProperty('cloud_state') || '{}') };
     return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
   }
+  // 카페 자동 업로드 현황(navercafe_auto) — 업로드현황.js · Upload.html
+  if (q.view === 'upload') {
+    if (q.json) return ContentService.createTextOutput(getUploadData(false)).setMimeType(ContentService.MimeType.JSON);
+    return uploadPage_();
+  }
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('커뮤니티 댓글 대시보드')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
