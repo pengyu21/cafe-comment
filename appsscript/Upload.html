@@ -150,7 +150,7 @@ function render() {
       (t.captcha ? '<span class="tag cap">캡차-수동로그인</span>' : '') +
       (t.error ? '<span class="tag err" title="' + esc(t.error) + '">에러</span>' : '') +
       (cls === 'late' ? '<span class="tag late">' + minText(t.lateMin) + ' 밀림</span>' : '');
-    var when = kind === 'res' ? short(t.nextRun) : kind === 'done' ? (t.lastUpload ? short(t.lastUpload) : '') : '';
+    var when = (kind === 'res' || t.pastDue) ? short(t.nextRun) : kind === 'done' ? (t.lastUpload ? short(t.lastUpload) : '') : '';
     return '<div class="item ' + cls + '"><div class="line1"><span class="nm">' + esc(t.name) + '</span><span class="no">' + (t.no ? 'No.' + esc(t.no) : '') + '</span>' +
       tags + '<span class="when">' + esc(when) + '</span></div>' +
       '<div class="line2">' + esc(t.cafe) + ' · ' + esc(t.board) + (kind === 'done' && t.period ? ' · ' + esc(t.period) : '') + '</div></div>';

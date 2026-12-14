@@ -10,6 +10,7 @@
  *   · J~M(1~4차) 칸에 '완료' → 완료한 단계
  *   · 모든 단계 완료 또는 N열 남은 업로드 수 = 0 → 완료된 작업
  *   · 그 외: 날짜가 적힌 미완료 단계 = 예약된 작업, 날짜 없는 첫 미완료 단계 = 대기중인 작업
+ *   · 화면 집계는 프로그램 화면과 같게, 예약 시각이 이미 지난 작업은 '대기중' 에 넣는다(밀림 표시)
  *   · 칸에 '에러' = 업로드 2회 실패(프로그램이 기록), 칸 메모에 '캡챠' = 사전 로그인 중 캡차(수동 로그인 필요)
  *
  * 판정 (2026-12-15 사용자와 정한 기준)
@@ -107,6 +108,10 @@ function uploadStatus_() {
       }
     });
   }
+  // 프로그램 화면(on_tasks_loaded)과 같게: 예약 시각이 이미 지난 작업은 '예약됨' 이 아니라 '대기중' 표에 넣는다
+  for (let k = reserved.length - 1; k >= 0; k--) {
+    if (kstMs_(reserved[k].nextRun) <= now) { reserved[k].pastDue = true; ready.unshift(reserved[k]); reserved.splice(k, 1); }
+  }
   reserved.sort(function (a, b) { return a.nextRun < b.nextRun ? -1 : a.nextRun > b.nextRun ? 1 : 0; });
   done.sort(function (a, b) { return a.lastUpload > b.lastUpload ? -1 : a.lastUpload < b.lastUpload ? 1 : 0; });
 
@@ -149,7 +154,7 @@ function uploadStatus_() {
   // 판정
   const captcha = reserved.concat(ready).filter(function (t) { return t.captcha; });
   const errors = reserved.concat(ready).filter(function (t) { return t.error; });
-  const overdue = reserved.filter(function (t) { return !t.error && !t.captcha && t.lateMin > UP_OVERDUE_MIN; });
+  const overdue = ready.filter(function (t) { return t.pastDue && !t.error && !t.captcha && t.lateMin > UP_OVERDUE_MIN; });
   const activeMin = lastLogAt == null ? null : Math.floor((now - lastLogAt) / 60000);
   const active = activeMin != null && activeMin <= UP_ACTIVE_MIN;
   const reasons = [];
