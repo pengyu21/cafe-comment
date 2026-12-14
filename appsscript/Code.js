@@ -3,6 +3,7 @@
  * ------------------------------------------------------------
  * 댓글 감시기들이 채우는 구글 시트 3개 탭(성예사 · 카페 · 카페(자동))을 읽어서 보여준다.
  * 읽기 전용 — 시트에는 아무것도 쓰지 않는다.
+ * 텔레그램 알림: watchMonitors() 가 5분마다 D1 상태를 보고 켜짐/꺼짐/멈춤이 바뀌면 알린다.
  *
  * 시트 구조 (각 탭 공통)
  *   1행  D1 = 감시기 상태("N행 닉네임\n업데이트 시각: …" 또는 "대기 중…")
@@ -17,12 +18,12 @@ const SHEET_ID = 'YOUR_GOOGLE_ID';
 // name = 시트 탭 이름, label = 화면 표시 이름,
 // staleMin = D1 기록이 이 시간(분)보다 오래되면 '멈춤 의심'
 //   (성예사는 별도 Apps Script 가 대략 1시간마다 기록 → 넉넉히 3시간)
+// cacheSec = 이 시간(초) 동안은 시트를 다시 읽지 않고 저장해 둔 값을 보여준다
 const TABS = [
-  { name: '성예사', label: '성예사', staleMin: 180 },
-  { name: '카페', label: '네이버 카페', staleMin: 15 },
-  { name: '카페(자동)', label: '네이버 카페(자동)', staleMin: 15 }
+  { name: '성예사', label: '성예사', staleMin: 180, cacheSec: 300 },
+  { name: '카페', label: '네이버 카페', staleMin: 15, cacheSec: 20 },
+  { name: '카페(자동)', label: '네이버 카페(자동)', staleMin: 15, cacheSec: 20 }
 ];
-const CACHE_SEC = 60; // 여러 명이 동시에 열어도 시트를 1분에 한 번만 읽는다
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
@@ -33,18 +34,21 @@ function doGet() {
 /** 화면에서 google.script.run.getData() 로 부른다. force=true 면 캐시 무시. */
 function getData(force) {
   const cache = CacheService.getScriptCache();
-  if (!force) {
-    const hit = getCached_(cache);
-    if (hit) return hit;
-  }
-  const data = JSON.stringify(readSheet_());
-  putCached_(cache, data);
-  return data;
+  let ss = null;
+  const parts = TABS.map(function (tab, i) {
+    const key = 't' + i + '_';
+    let s = force ? null : getCached_(cache, key);
+    if (!s) {
+      ss = ss || SpreadsheetApp.openById(SHEET_ID);
+      s = JSON.stringify(readTab_(ss, tab));
+      putCached_(cache, key, s, tab.cacheSec);
+    }
+    return s;
+  });
+  return '{"generatedAt":' + JSON.stringify(new Date().toISOString()) + ',"tabs":[' + parts.join(',') + ']}';
 }
 
-function readSheet_() {
-  const ss = SpreadsheetApp.openById(SHEET_ID);
-  const tabs = TABS.map(function (tab) {
+function readTab_(ss, tab) {
     const name = tab.name;
     const sh = ss.getSheetByName(name);
     if (!sh) return { name: name, label: tab.label, staleMin: tab.staleMin, missing: true, posts: [] };
@@ -65,8 +69,6 @@ function readSheet_() {
       });
     });
     return { name: name, label: tab.label, staleMin: tab.staleMin, status: head[3], newLabel: head[4], skipLabel: head[6], posts: posts };
-  });
-  return { generatedAt: new Date().toISOString(), tabs: tabs };
 }
 
 function toNum_(s) {
@@ -75,25 +77,130 @@ function toNum_(s) {
 }
 
 // CacheService 는 값 하나에 100KB 제한 → 잘라서 저장한다.
-function putCached_(cache, str) {
+function putCached_(cache, key, str, sec) {
   const size = 90000, parts = {};
   const n = Math.ceil(str.length / size);
   if (n > 20) return; // 너무 크면 캐시하지 않음
-  for (let i = 0; i < n; i++) parts['d' + i] = str.slice(i * size, (i + 1) * size);
-  parts.dn = String(n);
-  cache.putAll(parts, CACHE_SEC);
+  for (let i = 0; i < n; i++) parts[key + 'd' + i] = str.slice(i * size, (i + 1) * size);
+  parts[key + 'dn'] = String(n);
+  cache.putAll(parts, sec);
 }
 
-function getCached_(cache) {
-  const n = parseInt(cache.get('dn'), 10);
+function getCached_(cache, key) {
+  const n = parseInt(cache.get(key + 'dn'), 10);
   if (!n) return null;
   const keys = [];
-  for (let i = 0; i < n; i++) keys.push('d' + i);
+  for (let i = 0; i < n; i++) keys.push(key + 'd' + i);
   const got = cache.getAll(keys);
   let s = '';
   for (let i = 0; i < n; i++) {
-    if (got['d' + i] == null) return null;
-    s += got['d' + i];
+    if (got[key + 'd' + i] == null) return null;
+    s += got[key + 'd' + i];
   }
   return s;
+}
+
+/* ============================================================
+ * 텔레그램 알림
+ * ------------------------------------------------------------
+ * 설정 (한 번만):
+ *   1) 텔레그램 @BotFather 에서 봇을 만들고 토큰을 받는다
+ *   2) Apps Script 편집기 → 프로젝트 설정 → 스크립트 속성 → TG_TOKEN = 토큰
+ *   3) 텔레그램에서 만든 봇에게 아무 말이나 보낸다 (단톡방이면 봇을 초대하고 한마디)
+ *   4) 편집기에서 tgSetup 실행 → 채팅방 저장 + 테스트 메시지 + 5분 트리거 설치
+ * ============================================================ */
+const WATCH_MIN = 5;
+
+function tgSetup() {
+  const props = PropertiesService.getScriptProperties();
+  const token = props.getProperty('TG_TOKEN');
+  if (!token) throw new Error('스크립트 속성에 TG_TOKEN 을 먼저 넣어 주세요');
+  const res = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getUpdates', { muteHttpExceptions: true }).getContentText());
+  if (!res.ok) throw new Error('토큰이 올바르지 않아요: ' + (res.description || ''));
+  const ups = (res.result || []).filter(function (u) { return (u.message || u.my_chat_member || u.channel_post); });
+  if (!props.getProperty('TG_CHAT')) {
+    if (!ups.length) throw new Error('봇에게 먼저 아무 메시지나 보낸 뒤 다시 실행해 주세요');
+    const last = ups[ups.length - 1];
+    const chat = (last.message || last.my_chat_member || last.channel_post).chat;
+    props.setProperty('TG_CHAT', String(chat.id));
+  }
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'watchMonitors') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('watchMonitors').timeBased().everyMinutes(WATCH_MIN).create();
+  props.deleteProperty('WATCH_STATE');
+  tgSend_('✅ 댓글 감시기 알림이 연결됐어요.\n' + WATCH_MIN + '분마다 확인해서 켜짐 · 꺼짐 · 멈춤이 바뀌면 알려드려요.\n\n' + currentSummary_());
+}
+
+/** 알림 끄기 */
+function tgStop() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'watchMonitors') ScriptApp.deleteTrigger(t);
+  });
+}
+
+function tgSend_(text) {
+  const props = PropertiesService.getScriptProperties();
+  const token = props.getProperty('TG_TOKEN'), chat = props.getProperty('TG_CHAT');
+  if (!token || !chat) return;
+  UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
+    method: 'post', muteHttpExceptions: true,
+    payload: { chat_id: chat, text: text, disable_web_page_preview: 'true' }
+  });
+}
+
+// D1 → on(작동) / off(중지·종료) / chrome(크롬 재시도) / stale(멈춤 의심)
+function monitorStatus_(d1, staleMin) {
+  const text = String(d1 || '');
+  const m = text.match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})/);
+  const at = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 9, +m[5])) : null; // 서울 시간
+  const mins = at ? Math.floor((Date.now() - at.getTime()) / 60000) : null;
+  if (/중지됨|종료됨/.test(text)) return { st: 'off', why: text.split('\n')[0], mins: mins };
+  if (mins == null || mins > staleMin) return { st: 'stale', mins: mins };
+  if (/크롬 재시도/.test(text)) return { st: 'chrome', why: text.split('\n')[0], mins: mins };
+  return { st: 'on', mins: mins };
+}
+
+function agoText_(mins) {
+  if (mins == null) return '기록 없음';
+  if (mins < 60) return mins + '분';
+  if (mins < 1440) return Math.floor(mins / 60) + '시간';
+  return Math.floor(mins / 1440) + '일';
+}
+
+function describe_(tab, s) {
+  if (s.st === 'on') return '🟢 ' + tab.label + ' — 작동 중';
+  if (s.st === 'off') return '⚪ ' + tab.label + ' — 꺼짐 (' + s.why + ')';
+  if (s.st === 'chrome') return '🟠 ' + tab.label + ' — ' + s.why;
+  return '🔴 ' + tab.label + ' — 멈춤 의심 (' + agoText_(s.mins) + '째 기록 없음)';
+}
+
+function readStatuses_() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  return TABS.map(function (tab) {
+    const sh = ss.getSheetByName(tab.name);
+    return sh ? monitorStatus_(sh.getRange('D1').getDisplayValue(), tab.staleMin) : { st: 'stale', mins: null };
+  });
+}
+
+function currentSummary_() {
+  const sts = readStatuses_();
+  return TABS.map(function (t, i) { return describe_(t, sts[i]); }).join('\n');
+}
+
+/** 5분마다 트리거로 실행: 상태가 바뀐 감시기만 알린다 */
+function watchMonitors() {
+  const props = PropertiesService.getScriptProperties();
+  const prev = JSON.parse(props.getProperty('WATCH_STATE') || '{}');
+  const sts = readStatuses_();
+  const next = {}, lines = [];
+  TABS.forEach(function (tab, i) {
+    const s = sts[i], was = prev[tab.name];
+    next[tab.name] = s.st;
+    if (!was || was === s.st) return; // 처음 보거나 그대로면 조용히
+    if (s.st === 'on') lines.push((was === 'off' ? '🟢 ' + tab.label + ' — 감시기 켜짐' : '🟢 ' + tab.label + ' — 정상으로 돌아왔어요'));
+    else lines.push(describe_(tab, s));
+  });
+  props.setProperty('WATCH_STATE', JSON.stringify(next));
+  if (lines.length) tgSend_('[댓글 감시기]\n' + lines.join('\n'));
 }

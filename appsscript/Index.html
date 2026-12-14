@@ -179,7 +179,7 @@
 <script>
 // 감시기가 D1에 마지막으로 기록한 시각이 이보다 오래되면 '멈춤 의심'
 var STALE_MIN = 15;
-var AUTO_REFRESH_MIN = 5;
+var AUTO_REFRESH_SEC = 30;
 var PAGE = 150;
 var COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)'];
 
@@ -242,7 +242,13 @@ function monitorState(d1, staleMin) {
   var upd = at ? fmtTime(at) + ' (' + ago(at) + ')' : '';
   var s = { cls: 'ok', label: '정상', work: '', upd: upd, stale: stale, row: 0 };
 
-  if (/크롬 재시도/.test(text)) {
+  if (/중지됨|종료됨/.test(text)) {
+    s.cls = 'bad'; s.label = '꺼짐'; s.work = text.split('\n')[0];
+    s.upd = at ? fmtTime(at) + ' (' + ago(at) + ')' : ''; s.stale = false;
+    return s;
+  } else if (/감시 시작/.test(text)) {
+    s.label = '시작 중'; s.work = '감시 시작 · 크롬 준비 중';
+  } else if (/크롬 재시도/.test(text)) {
     s.cls = 'bad'; s.label = '크롬 재시도';
     s.work = text.split('\n')[0];
   } else if (/대기\s*중/.test(text)) {
@@ -283,7 +289,7 @@ function load(force) {
       });
       document.getElementById('err').innerHTML = '';
       var g = new Date(DATA.generatedAt);
-      document.getElementById('ts').textContent = '시트 기준 ' + g.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + AUTO_REFRESH_MIN + '분마다 자동 새로고침';
+      document.getElementById('ts').textContent = '시트 기준 ' + g.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + AUTO_REFRESH_SEC + '초마다 자동 새로고침';
       render();
       btn.disabled = false; btn.textContent = '새로고침';
     })
@@ -409,7 +415,9 @@ document.getElementById('hideSkip').checked = state.hideSkip;
 document.getElementById('sort').value = state.sort;
 fitHeader();
 load(false);
-setInterval(function () { if (!document.hidden) load(false); }, AUTO_REFRESH_MIN * 60000);
+setInterval(function () { if (!document.hidden) load(false); }, AUTO_REFRESH_SEC * 1000);
+// 다른 탭에 있다가 돌아오면 바로 새로 읽는다
+document.addEventListener('visibilitychange', function () { if (!document.hidden) load(false); });
 </script>
 </body>
 </html>
