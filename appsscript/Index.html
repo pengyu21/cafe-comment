@@ -242,7 +242,10 @@ function monitorState(d1, staleMin) {
   var upd = at ? fmtTime(at) + ' (' + ago(at) + ')' : '';
   var s = { cls: 'ok', label: '정상', work: '', upd: upd, stale: stale, row: 0 };
 
-  if (/대기\s*중/.test(text)) {
+  if (/크롬 재시도/.test(text)) {
+    s.cls = 'bad'; s.label = '크롬 재시도';
+    s.work = text.split('\n')[0];
+  } else if (/대기\s*중/.test(text)) {
     var left = (text.match(/남은 시간:\s*(\d+)/) || [])[1];
     s.cls = 'wait'; s.label = '대기 중';
     s.work = '대기 중' + (left ? ' · 남은 시간 ' + left + '분' : '');

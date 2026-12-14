@@ -84,6 +84,31 @@ class CafeMonitor:
             self.log(f"브라우저 초기화 실패: {e}")
             raise e
 
+    def ensure_driver(self, sheet=None):
+        """크롬이 뜰 때까지 재시도한다. 실패해도 감시를 멈추지 않는다.
+        중지 버튼을 누르면 False 를 돌려준다."""
+        attempt = 0
+        while not self.stop_event.is_set():
+            try:
+                self.initialize_driver()
+                if attempt:
+                    self.log(f"브라우저 재실행 성공 ({attempt + 1}번째 시도)")
+                return True
+            except Exception:
+                attempt += 1
+                wait = min(30 * attempt, 300)  # 30초, 60초, ... 최대 5분 간격
+                self.log(f"브라우저 실행 실패 {attempt}회째 → {wait}초 뒤 다시 시도")
+                self.status_callback(f"[{self.sheet_name}] 크롬 재시도 대기 ({attempt}회)")
+                if sheet is not None:
+                    try:
+                        now_str = datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')
+                        sheet.update('D1', f"크롬 재시도 중 ({attempt}회 실패)\n확인: {now_str}")
+                    except Exception:
+                        pass
+                if self.stop_event.wait(wait):
+                    break
+        return False
+
     def cleanup_driver(self):
         if self.driver:
             try: self.driver.quit()
@@ -91,9 +116,17 @@ class CafeMonitor:
             self.driver = None
 
     def run(self):
-        try: self.run_logic()
-        except Exception as e: self.log(f"[치명적 오류] 프로세스 중단: {e}")
-        finally: self.cleanup_driver()
+        # 예상 못 한 오류가 나도 1분 뒤 처음부터 다시 시작한다 (중지 버튼을 누르기 전까지)
+        while not self.stop_event.is_set():
+            try:
+                self.run_logic()
+                break  # 정상 종료(중지·설정 오류)는 다시 시작하지 않는다
+            except Exception as e:
+                self.log(f"[오류] 감시 중단됨: {e} → 60초 뒤 자동 재시작")
+                self.cleanup_driver()
+                if self.stop_event.wait(60):
+                    break
+        self.cleanup_driver()
 
     def run_logic(self):
         self.log("모니터링 시작 (초기화 중...)", simplified=False) 
@@ -151,14 +184,14 @@ class CafeMonitor:
                 self.log(f"{start_row}행부터 시작")
             except: pass
 
-        self.initialize_driver()
+        if not self.ensure_driver(cafe_sheet): return
         start_row_cycle = 0
 
         while not self.stop_event.is_set():
             # 30행 주기 리부트
             if start_row_cycle > 0 and start_row_cycle % 30 == 0:
                 # self.log("메모리 정리(재부팅)") # 생략
-                self.initialize_driver()
+                if not self.ensure_driver(cafe_sheet): return
 
             self.status_callback(f"[{self.sheet_name}] 작업 중: {start_row}행")
             
@@ -212,8 +245,10 @@ class CafeMonitor:
                 # 리셋
                 start_row = 3
                 start_row_cycle = 0
-                self.initialize_driver()
+                if not self.ensure_driver(cafe_sheet): return
                 continue
+
+            if self.driver is None and not self.ensure_driver(cafe_sheet): return
             
             # --- 데이터 추출 로직 ---
             data = {
@@ -329,7 +364,7 @@ class CafeMonitor:
                     self.log(f"오류: {e}")
                 
                 time.sleep(2) # 잠시 대기
-                self.initialize_driver()
+                if not self.ensure_driver(cafe_sheet): return
 
             start_row += 1
             start_row_cycle += 1
