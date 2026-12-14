@@ -8,18 +8,17 @@
     --bg: #f4f6f8; --surface: #fff; --surface-2: #fafbfc;
     --border: #e3e7ec; --text: #191d23; --text-2: #5b6570; --text-3: #8a929c;
     --accent: #0d9488; --accent-soft: #e6f6f4;
-    --warn: #b45309; --warn-soft: #fff4e0;
     --crit: #d93036; --crit-soft: #fdecec;
-    --new: #2563eb; --new-soft: #eaf1fe;
+    --new: #2563eb; --new-soft: #eef4ff;
+    --c1: #007aff; --c2: #ff6b6b; --c3: #17c354;   /* 예전 감시기 창의 시트 1·2·3 색 */
     --shadow: 0 1px 2px rgba(20,30,45,.04), 0 2px 8px rgba(20,30,45,.05);
-    --radius: 12px; color-scheme: light;
+    --radius: 12px; --hh: 72px; color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #101317; --surface: #191d23; --surface-2: #1e242b;
       --border: #2a313a; --text: #e9ecef; --text-2: #a4adb7; --text-3: #79828d;
       --accent: #2dd4bf; --accent-soft: #12312e;
-      --warn: #fbbf24; --warn-soft: #33290f;
       --crit: #ff6369; --crit-soft: #2a1a1c;
       --new: #6ea8ff; --new-soft: #17243a;
       --shadow: 0 1px 2px rgba(0,0,0,.25), 0 2px 10px rgba(0,0,0,.3);
@@ -27,107 +26,163 @@
     }
   }
   * { box-sizing: border-box; }
+  html, body { margin: 0; }
   body {
-    margin: 0; background: var(--bg); color: var(--text); line-height: 1.5;
+    background: var(--bg); color: var(--text); line-height: 1.45; font-size: 13px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic",
       "맑은 고딕", "Apple SD Gothic Neo", Roboto, sans-serif;
-    -webkit-font-smoothing: antialiased; font-size: 14px;
+    -webkit-font-smoothing: antialiased;
   }
   a { color: inherit; }
-  .wrap { max-width: 1240px; margin: 0 auto; padding: 24px 20px 60px; }
-  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 20px; }
-  h1 { font-size: 22px; margin: 0; letter-spacing: -.3px; }
-  .sub { color: var(--text-3); font-size: 13px; }
-  .spacer { flex: 1; }
-  button {
-    font: inherit; border: 1px solid var(--border); background: var(--surface); color: var(--text);
-    border-radius: 8px; padding: 7px 14px; cursor: pointer;
+  button, select, input { font: inherit; color: var(--text); }
+  button, select {
+    border: 1px solid var(--border); background: var(--surface);
+    border-radius: 8px; padding: 6px 12px; cursor: pointer;
   }
-  button:hover { border-color: var(--text-3); }
+  button:hover, select:hover { border-color: var(--text-3); }
   button:disabled { opacity: .5; cursor: default; }
-  h2 { font-size: 16px; margin: 28px 0 12px; display: flex; align-items: center; gap: 8px; }
-  .count { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2); }
 
-  /* 감시기 상태 카드 */
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px; }
-  .card-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-  .card-name { font-weight: 700; font-size: 15px; }
-  .pill { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; white-space: nowrap; }
+  /* ── 고정 헤더 ── */
+  header {
+    position: sticky; top: 0; z-index: 50; background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 18px; display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap;
+  }
+  h1 { font-size: 18px; margin: 0; letter-spacing: -.3px; white-space: nowrap; }
+  .sub { color: var(--text-3); font-size: 12px; white-space: nowrap; }
+  .spacer { flex: 1; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  .seg button { border: 0; border-radius: 0; padding: 6px 12px; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button.on { background: var(--text); color: var(--bg); }
+  input[type=search] { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); width: 210px; }
+  label.chk { color: var(--text-2); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+
+  main { padding: 14px 18px 18px; }
+  .err { background: var(--crit-soft); color: var(--crit); padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; }
+  .loading { color: var(--text-3); padding: 40px; text-align: center; }
+
+  /* ── 3칸 보기 ── */
+  .board {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px;
+    height: calc(100vh - var(--hh) - 32px); min-height: 420px;
+  }
+  .col {
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); overflow: hidden;
+  }
+  .col-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--border); border-top: 3px solid var(--cc); background: var(--surface); }
+  .col-title { display: flex; align-items: center; gap: 8px; }
+  .col-name { font-weight: 700; font-size: 15px; color: var(--cc); }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
   .pill.ok { background: var(--accent-soft); color: var(--accent); }
   .pill.wait { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); }
   .pill.bad { background: var(--crit-soft); color: var(--crit); }
-  .card-status { color: var(--text-2); font-size: 13px; min-height: 20px; }
-  .card-status.bad { color: var(--crit); }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
-  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; letter-spacing: -.3px; }
+  .col-status { color: var(--text-2); font-size: 12px; margin-top: 2px; min-height: 18px; }
+  .col-status.bad { color: var(--crit); font-weight: 600; }
+  .stats { display: flex; gap: 16px; margin-top: 8px; }
+  .stat b { font-size: 17px; font-variant-numeric: tabular-nums; margin-right: 3px; }
   .stat span { font-size: 12px; color: var(--text-3); }
   .stat.new b { color: var(--new); }
+  .col-list { flex: 1; overflow-y: auto; min-height: 0; }
+  .post { padding: 9px 14px; border-bottom: 1px solid var(--border); }
+  .post.is-new { background: var(--new-soft); box-shadow: inset 3px 0 0 var(--new); }
+  .post.is-skip { opacity: .5; }
+  .post.is-cur { box-shadow: inset 3px 0 0 var(--accent); }
+  .post-meta { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-3); min-width: 0; }
+  .post-meta .who { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rowno { font-variant-numeric: tabular-nums; color: var(--text-3); flex: none; }
+  .badge { font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 5px; flex: none; }
+  .badge.new { background: var(--new); color: #fff; }
+  .badge.cur { background: var(--accent); color: #fff; }
+  .badge.skip { background: var(--surface-2); color: var(--text-3); border: 1px solid var(--border); }
+  .when { margin-left: auto; flex: none; white-space: nowrap; }
+  .post-title { display: block; font-weight: 600; text-decoration: none; margin: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .post-title:hover { text-decoration: underline; }
+  .post-cmt { display: flex; gap: 8px; align-items: flex-start; color: var(--text-2); font-size: 12px; }
+  .post-cmt .txt { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .post-cmt b { color: var(--text); font-weight: 600; margin-right: 4px; }
+  .nums { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .col-empty { padding: 24px; text-align: center; color: var(--text-3); }
+  .more { display: block; margin: 10px auto; }
 
-  /* 신규 댓글 목록 */
-  .feed { display: grid; gap: 10px; }
-  .item { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--new); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); }
-  .item-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--text-3); }
-  .tag { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2); }
-  .item-title { font-weight: 600; margin: 4px 0 6px; display: block; text-decoration: none; }
-  .item-title:hover { text-decoration: underline; }
-  .bubble { background: var(--new-soft); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
-  .bubble .who { font-weight: 600; margin-right: 6px; }
-  .empty { padding: 18px; text-align: center; color: var(--text-3); background: var(--surface); border: 1px dashed var(--border); border-radius: 10px; }
-
-  /* 전체 게시글 표 */
-  .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
-  .chip { padding: 5px 12px; border-radius: 99px; font-size: 13px; }
-  .chip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
-  input[type=search] { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); min-width: 220px; }
-  label.chk { font-size: 13px; color: var(--text-2); display: flex; align-items: center; gap: 4px; cursor: pointer; }
-  .table-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { font-size: 12px; color: var(--text-3); font-weight: 600; background: var(--surface-2); white-space: nowrap; position: sticky; top: 0; }
-  th.sort { cursor: pointer; user-select: none; }
-  th.sort:hover { color: var(--text); }
-  th.active { color: var(--text); }
+  /* ── 표 보기 ── */
+  .table-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+    overflow: auto; max-height: calc(100vh - var(--hh) - 32px);
+  }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { position: sticky; top: 0; z-index: 2; font-size: 12px; color: var(--text-3); font-weight: 600; background: var(--surface-2); white-space: nowrap; box-shadow: 0 1px 0 var(--border); }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   td.title a { text-decoration: none; font-weight: 500; }
   td.title a:hover { text-decoration: underline; }
   td .small { color: var(--text-3); font-size: 12px; }
-  td.cmt { max-width: 320px; color: var(--text-2); }
+  td.cmt { max-width: 360px; color: var(--text-2); }
+  tr.is-new td { background: var(--new-soft); }
   tr.is-new td:first-child { box-shadow: inset 3px 0 0 var(--new); }
-  tr.is-skip { opacity: .55; }
+  tr.is-skip { opacity: .5; }
   .nowrap { white-space: nowrap; }
-  .more { display: block; margin: 12px auto 0; }
-  .err { background: var(--crit-soft); color: var(--crit); padding: 12px 14px; border-radius: 10px; margin-bottom: 14px; }
-  .loading { color: var(--text-3); padding: 40px; text-align: center; }
+  .tabdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+
+  @media (max-width: 1000px) {
+    .board { grid-template-columns: 1fr; height: auto; }
+    .col-list { max-height: 70vh; }
+    input[type=search] { width: 150px; }
+  }
   @media (max-width: 640px) {
-    .wrap { padding: 16px 12px 40px; }
+    header, main { padding-left: 10px; padding-right: 10px; }
     td.cmt, th.cmt, td.hide-m, th.hide-m { display: none; }
   }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div>
-      <h1>카페 댓글 대시보드</h1>
-      <div class="sub" id="ts">불러오는 중…</div>
-    </div>
-    <div class="spacer"></div>
-    <button id="reload" onclick="load(true)">새로고침</button>
-  </header>
+<header id="hdr">
+  <div>
+    <h1>카페 댓글 대시보드</h1>
+    <div class="sub" id="ts">불러오는 중…</div>
+  </div>
+  <div class="seg" id="viewSeg">
+    <button data-v="board" onclick="setView('board')">3칸 보기</button>
+    <button data-v="table" onclick="setView('table')">표 보기</button>
+  </div>
+  <input type="search" id="q" placeholder="이름·닉네임·제목·댓글 검색" oninput="setQ(this.value)">
+  <label class="chk"><input type="checkbox" id="onlyNew" onchange="setOpt('onlyNew', this.checked)">신규만</label>
+  <label class="chk"><input type="checkbox" id="hideSkip" onchange="setOpt('hideSkip', this.checked)">스킵 제외</label>
+  <select id="sort" onchange="setOpt('sort', this.value)">
+    <option value="cDate">최신 댓글순</option>
+    <option value="row">시트 행 순서</option>
+    <option value="cCount">댓글 많은 순</option>
+    <option value="hit">조회 많은 순</option>
+    <option value="date">업로드 최신순</option>
+  </select>
+  <div class="spacer"></div>
+  <button id="reload" onclick="load(true)">새로고침</button>
+</header>
 
+<main>
   <div id="err"></div>
   <div id="app"><div class="loading">시트를 읽는 중입니다…</div></div>
-</div>
+</main>
 
 <script>
-// 감시기가 D1에 마지막으로 기록한 시각이 이보다 오래되면 '멈춤 의심'으로 표시
+// 감시기가 D1에 마지막으로 기록한 시각이 이보다 오래되면 '멈춤 의심'
 var STALE_MIN = 15;
 var AUTO_REFRESH_MIN = 5;
-var PAGE = 200;
+var PAGE = 150;
+var COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)'];
 
 var DATA = null;
-var state = { tab: '전체', q: '', hideSkip: true, onlyNew: false, sort: 'cDate', dir: -1, limit: PAGE };
+var state = loadState();
+var limits = {};
+
+function loadState() {
+  var d = { view: 'board', q: '', onlyNew: false, hideSkip: true, sort: 'cDate' };
+  try { var s = JSON.parse(localStorage.getItem('cafeDash') || '{}'); for (var k in s) if (k !== 'q') d[k] = s[k]; } catch (e) {}
+  return d;
+}
+function saveState() { try { localStorage.setItem('cafeDash', JSON.stringify(state)); } catch (e) {} }
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -149,11 +204,11 @@ function ago(d) {
   if (min < 1) return '방금';
   if (min < 60) return min + '분 전';
   if (min < 60 * 24) return Math.floor(min / 60) + '시간 전';
-  return Math.floor(min / 1440) + '일 전';
+  if (min < 60 * 24 * 60) return Math.floor(min / 1440) + '일 전';
+  return d.toLocaleDateString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' });
 }
-function shortTab(name) { return name.replace(/^카페\(?/, '').replace(/\)$/, '') || '카페'; }
 
-// D1 문구 해석
+// D1 문구 해석 → 상태 + 지금 확인 중인 행
 function monitorState(d1) {
   var text = String(d1 || '');
   var at = parseKst(text);
@@ -165,7 +220,7 @@ function monitorState(d1) {
   }
   var row = (text.match(/(\d+)행/) || [])[1];
   if (at && stale) return { cls: 'bad', label: '멈춤 의심', desc: (row ? row + '행' : '마지막 기록') + ' 이후 ' + ago(at).replace(' 전', '') + '째 기록이 없어요' };
-  if (at) return { cls: 'ok', label: '작업 중', desc: (row ? row + '행 확인 · ' : '') + ago(at) };
+  if (at) return { cls: 'ok', label: '작업 중', desc: (row ? row + '행 확인 · ' : '') + ago(at), row: row ? +row : 0 };
   return { cls: 'wait', label: '알 수 없음', desc: text ? text.replace(/\n/g, ' ') : '상태 기록 없음' };
 }
 
@@ -176,14 +231,20 @@ function load(force) {
     .withSuccessHandler(function (json) {
       DATA = JSON.parse(json);
       DATA.all = [];
-      DATA.tabs.forEach(function (t) {
+      DATA.tabs.forEach(function (t, i) {
+        t.idx = i;
+        t.st = t.missing ? { cls: 'bad', label: '탭 없음', desc: '시트에서 이 탭을 찾지 못했어요' } : monitorState(t.status);
         t.posts.forEach(function (p) {
-          p.tab = t.name;
+          p.tab = t.name; p.tabIdx = i;
           p._c = parseKst(p.cDate); p._d = parseKst(p.date);
+          p.cur = !!t.st.row && p.row === t.st.row;     // D1 에는 방금 처리한 행 번호가 적힌다
+          p._s = [p.name, p.nick, p.title, p.cNick, p.cText].join(' ').toLowerCase();
           DATA.all.push(p);
         });
       });
       document.getElementById('err').innerHTML = '';
+      var g = new Date(DATA.generatedAt);
+      document.getElementById('ts').textContent = '시트 기준 ' + g.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + AUTO_REFRESH_MIN + '분마다 자동 새로고침';
       render();
       btn.disabled = false; btn.textContent = '새로고침';
     })
@@ -195,126 +256,116 @@ function load(force) {
     .getData(!!force);
 }
 
-function render() {
-  var g = new Date(DATA.generatedAt);
-  document.getElementById('ts').textContent = '시트 기준 ' + g.toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · ' + AUTO_REFRESH_MIN + '분마다 자동 새로고침';
-  document.getElementById('app').innerHTML = renderCards() + renderFeed() + renderTableShell();
-  renderTable();
+// ── 필터·정렬 ──
+function sortKey(p) {
+  switch (state.sort) {
+    case 'row': return -p.row;           // 행 순서는 오름차순 → 음수로 뒤집어 같은 내림차순 비교 사용
+    case 'cCount': return p.cCount;
+    case 'hit': return p.hit;
+    case 'date': return p._d ? p._d.getTime() : 0;
+    default: return p._c ? p._c.getTime() : 0;
+  }
+}
+function filtered(list, pinNew) {
+  var q = state.q.trim().toLowerCase();
+  return list.filter(function (p) {
+    if (state.hideSkip && p.skip) return false;
+    if (state.onlyNew && !p.isNew) return false;
+    if (q && p._s.indexOf(q) < 0) return false;
+    return true;
+  }).sort(function (a, b) {
+    if (pinNew && a.isNew !== b.isNew) return a.isNew ? -1 : 1;   // 신규 댓글은 맨 위
+    return sortKey(b) - sortKey(a);
+  });
 }
 
-function renderCards() {
-  var html = '<div class="cards">';
-  DATA.tabs.forEach(function (t) {
-    if (t.missing) {
-      html += '<div class="card"><div class="card-top"><span class="card-name">' + esc(t.name) + '</span><span class="pill bad">탭 없음</span></div><div class="card-status bad">시트에서 이 탭을 찾지 못했어요</div></div>';
-      return;
-    }
-    var st = monitorState(t.status);
+function render() {
+  if (!DATA) return;
+  document.querySelectorAll('#viewSeg button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === state.view); });
+  // 자동 새로고침 때 보던 위치가 맨 위로 튀지 않게 스크롤 위치를 기억했다가 되돌린다
+  var keep = Array.prototype.map.call(document.querySelectorAll('.col-list, .table-box'), function (el) { return el.scrollTop; });
+  document.getElementById('app').innerHTML = state.view === 'table' ? renderTable() : renderBoard();
+  Array.prototype.forEach.call(document.querySelectorAll('.col-list, .table-box'), function (el, i) { if (keep[i]) el.scrollTop = keep[i]; });
+}
+
+// ── 3칸 보기 ──
+function renderBoard() {
+  return '<div class="board">' + DATA.tabs.map(function (t) {
     var live = t.posts.filter(function (p) { return !p.skip; });
     var newCnt = live.filter(function (p) { return p.isNew; }).length;
     var cmts = live.reduce(function (a, p) { return a + p.cCount; }, 0);
-    html += '<div class="card">' +
-      '<div class="card-top"><span class="card-name">' + esc(t.name) + '</span><span class="pill ' + st.cls + '">' + st.label + '</span></div>' +
-      '<div class="card-status' + (st.cls === 'bad' ? ' bad' : '') + '">' + esc(st.desc) + '</div>' +
-      '<div class="stats">' +
-        '<div class="stat new"><b>' + fmtNum(newCnt) + '</b><span>신규 댓글</span></div>' +
-        '<div class="stat"><b>' + fmtNum(live.length) + '</b><span>게시글' + (t.posts.length > live.length ? ' (스킵 ' + (t.posts.length - live.length) + ')' : '') + '</span></div>' +
-        '<div class="stat"><b>' + fmtNum(cmts) + '</b><span>총 댓글</span></div>' +
-      '</div></div>';
-  });
-  return html + '</div>';
+    var rows = filtered(t.posts, true);
+    var lim = limits[t.name] || PAGE;
+    var list = rows.slice(0, lim).map(renderPost).join('') ||
+      '<div class="col-empty">' + (state.onlyNew ? '새로 확인할 댓글이 없어요' : '조건에 맞는 게시글이 없어요') + '</div>';
+    if (rows.length > lim) list += '<button class="more" onclick="more(\'' + esc(t.name) + '\')">' + fmtNum(rows.length - lim) + '개 더 보기</button>';
+    return '<section class="col" style="--cc:' + COLORS[t.idx % 3] + '">' +
+      '<div class="col-head">' +
+        '<div class="col-title"><span class="col-name">' + esc(t.name) + '</span><span class="pill ' + t.st.cls + '">' + t.st.label + '</span></div>' +
+        '<div class="col-status' + (t.st.cls === 'bad' ? ' bad' : '') + '">' + esc(t.st.desc) + '</div>' +
+        '<div class="stats">' +
+          '<div class="stat new"><b>' + fmtNum(newCnt) + '</b><span>신규 댓글</span></div>' +
+          '<div class="stat"><b>' + fmtNum(live.length) + '</b><span>게시글</span></div>' +
+          '<div class="stat"><b>' + fmtNum(cmts) + '</b><span>총 댓글</span></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="col-list">' + list + '</div>' +
+    '</section>';
+  }).join('') + '</div>';
 }
 
-function renderFeed() {
-  var list = DATA.all.filter(function (p) { return p.isNew && !p.skip; })
-    .sort(function (a, b) { return (b._c || 0) - (a._c || 0); });
-  var html = '<h2>신규 댓글 확인 필요 <span class="count">' + list.length + '</span></h2>';
-  if (!list.length) return html + '<div class="empty">새로 확인할 댓글이 없어요</div>';
-  html += '<div class="feed">';
-  list.forEach(function (p) {
-    html += '<div class="item">' +
-      '<div class="item-meta"><span class="tag">' + esc(shortTab(p.tab)) + '</span><span>' + esc(p.name) + '</span><span>·</span><span>' + esc(p.nick) + '</span><span class="spacer"></span><span title="' + esc(p.cDate) + '">' + esc(ago(p._c) || p.cDate) + '</span></div>' +
-      '<a class="item-title" href="' + esc(p.url) + '">' + esc(p.title || p.url) + '</a>' +
-      '<div class="bubble"><span class="who">' + esc(p.cNick) + '</span>' + esc(p.cText) + '</div>' +
-    '</div>';
-  });
-  return html + '</div>';
+function renderPost(p) {
+  var badges = (p.isNew ? '<span class="badge new">신규</span>' : '') +
+               (p.cur ? '<span class="badge cur">확인 중</span>' : '') +
+               (p.skip ? '<span class="badge skip">스킵</span>' : '');
+  var when = state.sort === 'date' ? (p.date || '').replace(/\.\s*\d{1,2}:\d{2}$/, '') : (ago(p._c) || '');
+  return '<div class="post' + (p.isNew ? ' is-new' : '') + (p.skip ? ' is-skip' : '') + (p.cur && !p.isNew ? ' is-cur' : '') + '">' +
+    '<div class="post-meta"><span class="rowno">' + p.row + '행</span>' + badges +
+      '<span class="who">' + esc(p.name) + (p.nick ? ' · ' + esc(p.nick) : '') + '</span>' +
+      '<span class="when" title="최신 댓글 ' + esc(p.cDate) + '">' + esc(when) + '</span></div>' +
+    '<a class="post-title" href="' + esc(p.url) + '" title="' + esc(p.title) + '">' + esc(p.title || '(제목 없음)') + '</a>' +
+    '<div class="post-cmt"><span class="txt">' + (p.cNick ? '<b>' + esc(p.cNick) + '</b>' + esc(p.cText) : esc(p.cText || '-')) + '</span>' +
+      '<span class="nums">💬' + fmtNum(p.cCount) + ' · 👁' + fmtNum(p.hit) + '</span></div>' +
+  '</div>';
 }
 
-function renderTableShell() {
-  var tabs = ['전체'].concat(DATA.tabs.map(function (t) { return t.name; }));
-  var chips = tabs.map(function (t) {
-    return '<button class="chip' + (state.tab === t ? ' on' : '') + '" onclick="setTab(\'' + esc(t) + '\')">' + esc(t) + '</button>';
-  }).join('');
-  return '<h2>전체 게시글 <span class="count" id="rowcount"></span></h2>' +
-    '<div class="tools">' + chips +
-      '<input type="search" placeholder="이름·닉네임·제목·댓글 검색" value="' + esc(state.q) + '" oninput="setQ(this.value)">' +
-      '<label class="chk"><input type="checkbox"' + (state.onlyNew ? ' checked' : '') + ' onchange="state.onlyNew=this.checked;state.limit=PAGE;renderTable()">신규만</label>' +
-      '<label class="chk"><input type="checkbox"' + (state.hideSkip ? ' checked' : '') + ' onchange="state.hideSkip=this.checked;state.limit=PAGE;renderTable()">스킵 제외</label>' +
-    '</div>' +
-    '<div class="table-box"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div><div id="more"></div>';
-}
-
-var COLS = [
-  { key: 'name', label: '이름 / 닉네임' },
-  { key: 'title', label: '제목', cls: '' },
-  { key: 'date', label: '업로드', sortKey: '_d', cls: 'hide-m' },
-  { key: 'cDate', label: '최신 댓글', sortKey: '_c', cls: 'cmt' },
-  { key: 'cCount', label: '댓글', num: true },
-  { key: 'hit', label: '조회', num: true, cls: 'hide-m' }
-];
-
-function filtered() {
-  var q = state.q.trim().toLowerCase();
-  var sk = COLS.filter(function (c) { return c.key === state.sort; })[0];
-  var key = (sk && sk.sortKey) || state.sort;
-  return DATA.all.filter(function (p) {
-    if (state.tab !== '전체' && p.tab !== state.tab) return false;
-    if (state.hideSkip && p.skip) return false;
-    if (state.onlyNew && !p.isNew) return false;
-    if (q && [p.name, p.nick, p.title, p.cNick, p.cText].join(' ').toLowerCase().indexOf(q) < 0) return false;
-    return true;
-  }).sort(function (a, b) {
-    var x = a[key], y = b[key];
-    if (x instanceof Date || y instanceof Date) { x = x ? x.getTime() : 0; y = y ? y.getTime() : 0; }
-    if (typeof x === 'string') return x.localeCompare(y, 'ko') * state.dir;
-    return ((x || 0) - (y || 0)) * state.dir;
-  });
-}
-
+// ── 표 보기 ──
 function renderTable() {
-  var rows = filtered();
-  document.getElementById('rowcount').textContent = rows.length.toLocaleString('ko-KR');
-  document.getElementById('thead').innerHTML = '<tr>' + COLS.map(function (c) {
-    var arrow = state.sort === c.key ? (state.dir < 0 ? ' ↓' : ' ↑') : '';
-    return '<th class="sort ' + (c.num ? 'num ' : '') + (c.cls || '') + (state.sort === c.key ? ' active' : '') + '" onclick="setSort(\'' + c.key + '\')">' + c.label + arrow + '</th>';
-  }).join('') + '</tr>';
-
-  var showTab = state.tab === '전체';
-  document.getElementById('tbody').innerHTML = rows.slice(0, state.limit).map(function (p) {
+  var rows = filtered(DATA.all, false);
+  var lim = limits.__table || PAGE * 2;
+  var body = rows.slice(0, lim).map(function (p) {
     return '<tr class="' + (p.isNew ? 'is-new ' : '') + (p.skip ? 'is-skip' : '') + '">' +
-      '<td class="nowrap">' + esc(p.name) + '<div class="small">' + esc(p.nick) + (showTab ? ' · ' + esc(shortTab(p.tab)) : '') + ' · ' + p.row + '행</div></td>' +
+      '<td class="nowrap"><span class="tabdot" style="background:' + COLORS[p.tabIdx % 3] + '"></span>' + esc(p.name) +
+        '<div class="small">' + esc(p.nick) + ' · ' + esc(p.tab) + ' ' + p.row + '행</div></td>' +
       '<td class="title"><a href="' + esc(p.url) + '">' + esc(p.title || '(제목 없음)') + '</a></td>' +
-      '<td class="nowrap hide-m">' + esc((p.date || '').replace(/\.\s*\d{1,2}:\d{2}$/, '').replace(/\.$/, '')) + '</td>' +
+      '<td class="nowrap hide-m">' + esc((p.date || '').replace(/\.\s*\d{1,2}:\d{2}$/, '')) + '</td>' +
       '<td class="cmt">' + (p.cNick ? '<b>' + esc(p.cNick) + '</b> ' + esc(p.cText) + '<div class="small">' + esc(p.cDate) + '</div>' : '<span class="small">' + esc(p.cText || '-') + '</span>') + '</td>' +
       '<td class="num">' + fmtNum(p.cCount) + '</td>' +
       '<td class="num hide-m">' + fmtNum(p.hit) + '</td>' +
     '</tr>';
   }).join('') || '<tr><td colspan="6" class="small" style="text-align:center;padding:24px">조건에 맞는 게시글이 없어요</td></tr>';
-
-  document.getElementById('more').innerHTML = rows.length > state.limit
-    ? '<button class="more" onclick="state.limit+=PAGE;renderTable()">' + (rows.length - state.limit).toLocaleString('ko-KR') + '개 더 보기</button>' : '';
+  var moreBtn = rows.length > lim ? '<button class="more" onclick="more(\'__table\')">' + fmtNum(rows.length - lim) + '개 더 보기</button>' : '';
+  return '<div class="table-box"><table><thead><tr>' +
+      '<th>이름 / 닉네임 · ' + fmtNum(rows.length) + '건</th><th>제목</th><th class="hide-m">업로드</th><th class="cmt">최신 댓글</th><th class="num">댓글</th><th class="num hide-m">조회</th>' +
+    '</tr></thead><tbody>' + body + '</tbody></table>' + moreBtn + '</div>';
 }
 
-function setTab(t) { state.tab = t; state.limit = PAGE; render(); }
+// ── 조작 ──
+function resetScroll() { document.querySelectorAll('.col-list, .table-box').forEach(function (el) { el.scrollTop = 0; }); }
+function setView(v) { state.view = v; saveState(); resetScroll(); render(); }
+function setOpt(k, v) { state[k] = v; limits = {}; saveState(); resetScroll(); render(); }
 var qTimer;
-function setQ(v) { clearTimeout(qTimer); qTimer = setTimeout(function () { state.q = v; state.limit = PAGE; renderTable(); }, 150); }
-function setSort(k) {
-  if (state.sort === k) state.dir = -state.dir;
-  else { state.sort = k; state.dir = (k === 'name' || k === 'title') ? 1 : -1; }
-  renderTable();
-}
+function setQ(v) { clearTimeout(qTimer); qTimer = setTimeout(function () { state.q = v; limits = {}; resetScroll(); render(); }, 150); }
+function more(name) { limits[name] = (limits[name] || (name === '__table' ? PAGE * 2 : PAGE)) + PAGE; render(); }
 
+// 고정 헤더 높이만큼 3칸/표 영역 높이를 맞춘다(헤더가 두 줄로 접혀도)
+function fitHeader() { document.documentElement.style.setProperty('--hh', document.getElementById('hdr').offsetHeight + 'px'); }
+window.addEventListener('resize', fitHeader);
+
+document.getElementById('onlyNew').checked = state.onlyNew;
+document.getElementById('hideSkip').checked = state.hideSkip;
+document.getElementById('sort').value = state.sort;
+fitHeader();
 load(false);
 setInterval(function () { if (!document.hidden) load(false); }, AUTO_REFRESH_MIN * 60000);
 </script>
