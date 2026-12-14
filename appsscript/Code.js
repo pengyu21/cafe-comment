@@ -190,8 +190,14 @@ function currentSummary_() {
   return TABS.map(function (t, i) { return describe_(t, sts[i]); }).join('\n');
 }
 
+// ⚠️ 2026-12-14 꺼 둠: 통합 대시보드(통합대시보드/appsscript/알림.js)가 같은 방에 같은 내용을
+//    보내서 알림이 두 번씩 왔다 → 카페 감시기 상태 알림은 통합 대시보드 한 곳에서만 보낸다.
+//    다시 켜려면 true 로 바꾸고 배포(python release.py --web).
+const WATCH_ENABLED = false;
+
 /** 5분마다 트리거로 실행: 상태가 바뀐 감시기만 알린다 */
 function watchMonitors() {
+  if (!WATCH_ENABLED) return;
   const props = PropertiesService.getScriptProperties();
   const prev = JSON.parse(props.getProperty('WATCH_STATE') || '{}');
   const sts = readStatuses_();
