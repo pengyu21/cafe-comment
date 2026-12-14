@@ -1,0 +1,634 @@
+import tkinter as tk
+from tkinter import ttk, scrolledtext, messagebox
+import threading
+import json
+import os
+import time
+import logging
+from datetime import datetime
+from pytz import timezone
+import gspread
+from oauth2client.service_account import ServiceAccountCredentials
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import TimeoutException, NoSuchElementException, WebDriverException
+
+import sys 
+import traceback # 상세 디버깅용
+from google.oauth2.service_account import Credentials # 라이브러리 교체
+
+# 버전 표시 (런처가 깃허브에서 받은 app/version.json — 없으면 개발용)
+def _read_version():
+    try:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.json")
+        with open(p, encoding="utf-8") as f:
+            return json.load(f).get("version", "")
+    except Exception:
+        return ""
+APP_VERSION = _read_version()
+
+# 로깅 설정
+logging.basicConfig(filename='comment_log.txt', level=logging.INFO, 
+                    format='%(asctime)s - %(message)s')
+
+class CafeMonitor:
+    def __init__(self, monitor_id, config, log_callback, status_callback):
+        self.monitor_id = monitor_id
+        self.config = config
+        self.log_callback = log_callback
+        self.status_callback = status_callback
+        self.stop_event = threading.Event()
+        self.driver = None
+        
+        self.url = config.get('url', '')
+        self.sheet_name = config.get(f'sheet_name_{monitor_id}', '')
+        self.interval = config.get('interval', 90)
+        self.checkpoint_file = f"checkpoint_{self.sheet_name}.txt"
+
+    def log(self, msg, simplified=False):
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        if simplified:
+             self.log_callback(msg)
+        else:
+            logging.info(f"[Monitor {self.monitor_id}] {msg}")
+            if any(k in msg for k in ["오류", "대기", "시작", "성공", "중단", "시스템 시간", "인증", "키 정보"]):
+                 self.log_callback(f"[{timestamp}] {msg}")
+
+    def get_credentials_path(self):
+        if os.path.exists("service_account.json"):
+            return "service_account.json"
+        elif os.path.exists("credentials.json"):
+            return "credentials.json"
+        
+        if hasattr(sys, '_MEIPASS'):
+            bundled_path = os.path.join(sys._MEIPASS, "service_account.json")
+            if os.path.exists(bundled_path): return bundled_path
+        return None
+
+    def initialize_driver(self):
+        self.cleanup_driver()
+        chrome_options = Options()
+        chrome_options.add_argument('--headless')
+        chrome_options.add_argument("--disable-gpu")
+        chrome_options.add_argument("--no-sandbox")
+        chrome_options.add_argument("--disable-dev-shm-usage")
+        # 네이버가 'HeadlessChrome' User-Agent 요청을 차단하므로 일반 크롬 UA로 위장
+        chrome_options.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
+        try:
+            self.driver = webdriver.Chrome(options=chrome_options)
+            self.driver.implicitly_wait(2)
+        except Exception as e:
+            self.log(f"브라우저 초기화 실패: {e}")
+            raise e
+
+    def cleanup_driver(self):
+        if self.driver:
+            try: self.driver.quit()
+            except: pass
+            self.driver = None
+
+    def run(self):
+        try: self.run_logic()
+        except Exception as e: self.log(f"[치명적 오류] 프로세스 중단: {e}")
+        finally: self.cleanup_driver()
+
+    def run_logic(self):
+        self.log("모니터링 시작 (초기화 중...)", simplified=False) 
+        self.log(f"시스템 시간(UTC 체크): {datetime.utcnow()}", simplified=False)
+        
+        json_file = self.get_credentials_path()
+        if not json_file:
+            self.log("인증 파일 없음 (service_account.json 필요)")
+            return
+            
+        self.log(f"인증 파일 로드: {json_file}", simplified=False)
+
+        key_data = None
+        try:
+            with open(json_file, 'r', encoding='utf-8') as f:
+                key_data = json.load(f)
+        except Exception as e:
+            self.log(f"키 파일 읽기 오류: {e}")
+            return
+
+        scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/auth/drive']
+        try:
+            # google-auth 라이브러리 사용 (더 안정적)
+            if key_data:
+                # [중요] GitHub나 전송 과정에서 줄바꿈(\n)이 깨진 경우 복구 시도
+                if 'private_key' in key_data:
+                    pk = key_data['private_key']
+                    if "\\n" in pk:
+                        self.log("키 포맷 자동 보정 시도 (\\n -> 줄바꿈)")
+                        key_data['private_key'] = pk.replace("\\n", "\n")
+                
+                creds = Credentials.from_service_account_info(key_data, scopes=scope)
+            else:
+                # 파일에서 직접 로드
+                creds = Credentials.from_service_account_file(json_file, scopes=scope)
+                
+            client = gspread.authorize(creds)
+            sheet = client.open_by_url(self.url)
+            cafe_sheet = sheet.worksheet(self.sheet_name)
+            self.log(f"시트 '{self.sheet_name}' 연결 성공")
+        except Exception as e:
+            err_trace = traceback.format_exc()
+            self.log(f"시트 연결 실패 (상세): {err_trace}")
+            return
+
+        seoul_timezone = timezone('Asia/Seoul')
+
+        # 2. 체크포인트 로드
+        start_row = 3
+        if os.path.exists(self.checkpoint_file):
+            try:
+                with open(self.checkpoint_file, 'r') as f:
+                    val = f.read().strip()
+                    if val.isdigit(): start_row = int(val)
+                self.log(f"{start_row}행부터 시작")
+            except: pass
+
+        self.initialize_driver()
+        start_row_cycle = 0
+
+        while not self.stop_event.is_set():
+            # 30행 주기 리부트
+            if start_row_cycle > 0 and start_row_cycle % 30 == 0:
+                # self.log("메모리 정리(재부팅)") # 생략
+                self.initialize_driver()
+
+            self.status_callback(f"[{self.sheet_name}] 작업 중: {start_row}행")
+            
+            try:
+                # A열(1), B열(2), C열(3) 한번에 읽기
+                # range 값 예: [['A값', 'B값', 'C값']]
+                cells = cafe_sheet.get(f"A{start_row}:C{start_row}")
+                
+                if not cells or not cells[0]:
+                    # 데이터가 아예 없음 -> 끝
+                    url_val = ""
+                    col_a_val = ""
+                else:
+                    row_vals = cells[0]
+                    # 안전하게 인덱싱
+                    col_a_val = row_vals[0] if len(row_vals) > 0 else ""
+                    # B열은 닉네임이라 여기서 필요 X
+                    url_val = row_vals[2] if len(row_vals) > 2 else ""
+
+            except Exception as e:
+                self.log(f"읽기 에러: {e}")
+                time.sleep(10)
+                continue
+
+            if not url_val:
+                self.log("대기 모드 진입 (마지막 행)")
+                self.cleanup_driver()
+                
+                total_seconds = self.interval * 60
+                
+                # 대기 루프
+                for remaining in range(total_seconds, 0, -1):
+                    if self.stop_event.is_set(): return
+                    
+                    # 1분마다 상태 업데이트 및 D1 저장
+                    if remaining % 60 == 0:
+                        mins_left = remaining // 60
+                        self.status_callback(f"[{self.sheet_name}] 대기 중... {mins_left}분 남음")
+                        
+                        # 로그창에도 남은 시간 표시
+                        self.log(f"다음 사이클까지 {mins_left}분 남았습니다.", simplified=True)
+                        
+                        try:
+                            # '확인' 시각은 웹 대시보드가 감시기 멈춤 여부를 판단하는 데 쓴다
+                            now_str = datetime.now(seoul_timezone).strftime('%Y-%m-%d %H:%M')
+                            cafe_sheet.update('D1', f"대기 중... \n남은 시간: {mins_left}분\n확인: {now_str}")
+                        except: pass
+                    
+                    time.sleep(1)
+                
+                # 리셋
+                start_row = 3
+                start_row_cycle = 0
+                self.initialize_driver()
+                continue
+            
+            # --- 데이터 추출 로직 ---
+            data = {
+                "nickname": "", "title": "", "date": "", "hit": "",
+                "cmt_nick": "", "cmt_date": "", "cmt_content": "", "cmt_count": ""
+            }
+            
+            try:
+                self.driver.get(url_val)
+                self.driver.switch_to.frame("cafe_main")
+                
+                # 최신순 댓글 정렬 버튼
+                try:
+                    btn = WebDriverWait(self.driver, 5).until(
+                        EC.element_to_be_clickable((By.XPATH, "//div[@class='CommentBox']//a[contains(text(), '최신순')]"))
+                    )
+                    btn.click()
+                    time.sleep(1)
+                except:
+                    try:
+                        btn = self.driver.find_element(By.CSS_SELECTOR, "#app > div > div > div.ArticleContentBox > div.article_container > div.CommentBox > div.comment_option > div > ul > li:nth-child(2) > a")
+                        btn.click()
+                        time.sleep(1)
+                    except: pass
+                
+                WebDriverWait(self.driver, 8).until(EC.presence_of_element_located((By.CLASS_NAME, "nick_box")))
+                
+                from bs4 import BeautifulSoup
+                soup = BeautifulSoup(self.driver.page_source, "html.parser")
+                
+                nick = soup.find("div", class_="nick_box")
+                if nick: data["nickname"] = nick.text.strip()
+                
+                tit = soup.find("h3", class_="title_text")
+                if tit: data["title"] = tit.text.strip()
+                
+                dt = soup.find("span", class_="date")
+                if dt: data["date"] = dt.text.strip()
+                
+                ht = soup.find("span", class_="count")
+                if ht: data["hit"] = ht.text.strip().replace("조회", "").strip()
+
+                cmts = soup.find_all("div", class_="comment_box")
+                
+                # 전체 댓글 수
+                num_el = soup.find("strong", class_="num")
+                if num_el:
+                    data["cmt_count"] = num_el.text.strip()
+                else:
+                    data["cmt_count"] = str(len(cmts))
+
+                if not cmts:
+                    data["cmt_content"] = "댓글이 없습니다."
+                    if not data["cmt_count"]: data["cmt_count"] = "0"
+                else:
+                    infos = []
+                    for c in cmts:
+                        i = {}
+                        n = c.find("a", class_="comment_nickname")
+                        i['n'] = n.text.strip() if n else ""
+                        t = c.find("span", class_="text_comment")
+                        i['t'] = t.text.strip() if t else ""
+                        d = c.find("span", class_="comment_info_date")
+                        i['d'] = d.text.strip() if d else ""
+                        infos.append(i)
+                    
+                    infos.sort(key=lambda x: x.get('d', ""), reverse=True)
+                    recent = infos[0]
+                    data["cmt_nick"] = recent['n']
+                    data["cmt_date"] = recent['d']
+                    data["cmt_content"] = recent['t']
+
+                # 배치 저장
+                # C열(URL)은 시트의 수식(ARRAYFORMULA 등)과 충돌하여 #REF! 에러가 나지 않도록 쓰기에서 제외합니다.
+                for attempt in range(3):
+                    try:
+                        # B열 (닉네임)
+                        cafe_sheet.update(f"B{start_row}", [[data["nickname"]]])
+                        time.sleep(0.5)
+                        
+                        # D~H열 (날짜, 제목, 댓글 정보)
+                        batch_dh = [data["date"], data["title"], data["cmt_nick"], data["cmt_date"], data["cmt_content"]]
+                        cafe_sheet.update(f"D{start_row}:H{start_row}", [batch_dh])
+                        time.sleep(0.5)
+                        
+                        # J~K열 (댓글수, 조회수)
+                        batch_jk = [data["cmt_count"], data["hit"]]
+                        cafe_sheet.update(f"J{start_row}:K{start_row}", [batch_jk])
+                        time.sleep(0.5)
+                        
+                        curr = datetime.now(seoul_timezone).strftime('%Y-%m-%d %H:%M')
+                        msg = f"{start_row}행 {data['nickname']}\n업데이트 시각: {curr}"
+                        cafe_sheet.update('D1', msg)
+                        
+                        # 요청하신 로그 포맷: [시각] [행] [B열값] - 완료
+                        log_time = datetime.now().strftime("%H:%M:%S")
+                        log_msg = f"[{log_time}] [{start_row}행] [{data['nickname']}] - 완료"
+                        self.log(log_msg, simplified=True)
+                        break
+                    except Exception as e:
+                        if "Quota exceeded" in str(e):
+                            self.log(f"쿼터 초과. 65초 대기 ({attempt+1}/3)")
+                            time.sleep(65)
+                        else:
+                            self.log(f"쓰기 실패: {e}")
+                            break
+                            
+            except Exception as e:
+                err_str = str(e)
+                if "Symbols not available" in err_str or not err_str.strip():
+                    self.log("일시적인 브라우저 오류 (재시도 합니다)")
+                else:
+                    self.log(f"오류: {e}")
+                
+                time.sleep(2) # 잠시 대기
+                self.initialize_driver()
+
+            start_row += 1
+            start_row_cycle += 1
+            with open(self.checkpoint_file, 'w') as f:
+                f.write(str(start_row))
+
+class RoundedButton(tk.Canvas):
+    def __init__(self, parent, width, height, corner_radius, padding, color, text, command=None):
+        tk.Canvas.__init__(self, parent, borderwidth=0, 
+            relief="flat", highlightthickness=0, bg="white")
+        self.command = command
+        self.color = color
+        self.width = width
+        self.height = height
+        self.mid_width = width / 2
+        self.mid_height = height / 2
+        
+        self.corner_radius = corner_radius
+        self.padding = padding
+        
+        # Canvas 크기 설정
+        self.config(width=width, height=height)
+        
+        # 도형 그리기
+        self.id = self.round_rectangle(padding, padding, width-padding, height-padding, 
+                                       radius=corner_radius, fill=color)
+        self.text_id = self.create_text(width/2, height/2, text=text, 
+                                        fill="#333333", font=("Malgun Gothic", 12, "bold"))
+        
+        # 이벤트 바인딩
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<ButtonRelease-1>", self._on_release)
+
+    def round_rectangle(self, x1, y1, x2, y2, radius=25, **kwargs):
+        points = [x1+radius, y1,
+                  x1+radius, y1,
+                  x2-radius, y1,
+                  x2-radius, y1,
+                  x2, y1,
+                  x2, y1+radius,
+                  x2, y1+radius,
+                  x2, y2-radius,
+                  x2, y2-radius,
+                  x2, y2,
+                  x2-radius, y2,
+                  x2-radius, y2,
+                  x1+radius, y2,
+                  x1+radius, y2,
+                  x1, y2,
+                  x1, y2-radius,
+                  x1, y2-radius,
+                  x1, y1+radius,
+                  x1, y1+radius,
+                  x1, y1]
+        return self.create_polygon(points, **kwargs, smooth=True)
+
+    def _on_press(self, event):
+        self.move(self.id, 1, 1)
+        self.move(self.text_id, 1, 1)
+
+    def _on_release(self, event):
+        self.move(self.id, -1, -1)
+        self.move(self.text_id, -1, -1)
+        if self.command:
+            self.command()
+
+    def set_state(self, state, color=None):
+        if state == "disabled":
+            self.itemconfig(self.id, fill="#E0E0E0")
+            self.itemconfig(self.text_id, fill="#AAAAAA")
+            self.unbind("<ButtonPress-1>")
+            self.unbind("<ButtonRelease-1>")
+        else:
+            c = color if color else self.color
+            self.itemconfig(self.id, fill=c)
+            self.itemconfig(self.text_id, fill="#333333")
+            self.bind("<ButtonPress-1>", self._on_press)
+            self.bind("<ButtonRelease-1>", self._on_release)
+
+class CafeCommentGUI:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("댓글 감시기 (Pastel)" + (f"  v{APP_VERSION}" if APP_VERSION else "  (개발용)"))
+        self.root.geometry("900x800")
+        self.root.configure(bg='white')
+        
+        self.config_file = "comment_config.json"
+        self.monitors = []
+        
+        self.setup_ui()
+        self.load_config()
+
+    def setup_ui(self):
+        style = ttk.Style()
+        style.theme_use('clam')
+        # 기본 배경 화이트, 폰트는 가독성 좋은 맑은 고딕
+        style.configure("TLabel", background="white", font=("Malgun Gothic", 11), foreground="#333333")
+        style.configure("TFrame", background="white")
+        style.configure("TLabelframe", background="white")
+        style.configure("TLabelframe.Label", background="white", font=("Malgun Gothic", 12, "bold"), foreground="#555555")
+        style.configure("TEntry", fieldbackground="#F8F9FA", borderwidth=0) 
+        
+        main_frame = ttk.Frame(self.root, padding=20)
+        main_frame.pack(fill="both", expand=True)
+
+        # 1. Title
+        title_lbl = ttk.Label(main_frame, text="Cafe Comment Monitor", font=("Malgun Gothic", 20, "bold"), foreground="#4A4A4A")
+        title_lbl.pack(anchor="center", pady=(0, 15))
+        
+        # 2. Settings Area
+        input_frame = ttk.LabelFrame(main_frame, text="  Configuration  ", padding=15)
+        input_frame.pack(fill="x", pady=(0, 10))
+        
+        # URL
+        ttk.Label(input_frame, text="구글 시트 URL").pack(anchor="w", pady=(0, 2))
+        self.url_var = tk.StringVar()
+        url_entry = ttk.Entry(input_frame, textvariable=self.url_var, font=("Malgun Gothic", 10))
+        url_entry.pack(fill="x", pady=(0, 15), ipady=5)
+        
+        # Sheets (Flex Row)
+        sh_frame = ttk.Frame(input_frame)
+        sh_frame.pack(fill="x", pady=(0, 15))
+        
+        f1 = ttk.Frame(sh_frame)
+        f1.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ttk.Label(f1, text="시트 1 시트명").pack(anchor="w", pady=(0, 3))
+        self.sheet1_var = tk.StringVar()
+        ttk.Entry(f1, textvariable=self.sheet1_var, font=("Malgun Gothic", 10)).pack(fill="x", ipady=5)
+        
+        f2 = ttk.Frame(sh_frame)
+        f2.pack(side="left", fill="x", expand=True, padx=(8, 8))
+        ttk.Label(f2, text="시트 2 시트명").pack(anchor="w", pady=(0, 3))
+        self.sheet2_var = tk.StringVar()
+        ttk.Entry(f2, textvariable=self.sheet2_var, font=("Malgun Gothic", 10)).pack(fill="x", ipady=5)
+
+        f3 = ttk.Frame(sh_frame)
+        f3.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        ttk.Label(f3, text="시트 3 시트명").pack(anchor="w", pady=(0, 3))
+        self.sheet3_var = tk.StringVar()
+        ttk.Entry(f3, textvariable=self.sheet3_var, font=("Malgun Gothic", 10)).pack(fill="x", ipady=5)
+        
+        # Interval
+        ttk.Label(input_frame, text="대기 시간 (분)").pack(anchor="w", pady=(0, 2))
+        self.interval_var = tk.IntVar(value=90)
+        ttk.Spinbox(input_frame, from_=1, to=1440, textvariable=self.interval_var, font=("Malgun Gothic", 10)).pack(fill="x", ipady=5)
+
+        # 3. Action Buttons (Oval/Rounded)
+        btn_container = tk.Frame(main_frame, bg="white")
+        btn_container.pack(pady=(15, 20))
+        
+        self.start_btn = RoundedButton(btn_container, width=280, height=52, corner_radius=26, padding=0,
+                                       color="#89CFF0", text="감시 시작", command=self.start_all)
+        self.start_btn.pack(side="left", padx=20)
+        
+        self.stop_btn = RoundedButton(btn_container, width=280, height=52, corner_radius=26, padding=0,
+                                      color="#FFB7B2", text="작업 중지", command=self.stop_all)
+        self.stop_btn.pack(side="left", padx=20)
+        self.stop_btn.set_state("disabled") # 초기 비활성화
+
+        # 4. 로그 섹션
+        log_header_frame = ttk.Frame(main_frame)
+        log_header_frame.pack(fill="x", pady=(0, 8))
+        ttk.Label(log_header_frame, text="모니터링 로그", font=("Malgun Gothic", 12, "bold")).pack(side="left")
+        
+        log_pane = ttk.PanedWindow(main_frame, orient=tk.HORIZONTAL)
+        log_pane.pack(fill="both", expand=True)
+        
+        # 로그 1
+        f_log1 = ttk.Frame(log_pane)
+        log_pane.add(f_log1, weight=1)
+        
+        self.log1_lbl = ttk.Label(f_log1, text="시트 1", font=("Malgun Gothic", 10, "bold"), foreground="#007AFF")
+        self.log1_lbl.pack(anchor="w", pady=(0, 5), padx=(0, 5))
+        
+        self.log1 = scrolledtext.ScrolledText(f_log1, state="disabled", font=("Malgun Gothic", 9), 
+                                              bg="#F2F8FF", relief="flat", padx=10, pady=10, height=22)
+        self.log1.pack(fill="both", expand=True, padx=(0, 5))
+
+        # 로그 2
+        f_log2 = ttk.Frame(log_pane)
+        log_pane.add(f_log2, weight=1)
+        
+        self.log2_lbl = ttk.Label(f_log2, text="시트 2", font=("Malgun Gothic", 10, "bold"), foreground="#FF6B6B")
+        self.log2_lbl.pack(anchor="w", pady=(0, 5), padx=(5, 5))
+        
+        self.log2 = scrolledtext.ScrolledText(f_log2, state="disabled", font=("Malgun Gothic", 9), 
+                                              bg="#FFF5F5", relief="flat", padx=10, pady=10, height=22)
+        self.log2.pack(fill="both", expand=True, padx=(5, 5))
+
+        # 로그 3
+        f_log3 = ttk.Frame(log_pane)
+        log_pane.add(f_log3, weight=1)
+        
+        self.log3_lbl = ttk.Label(f_log3, text="시트 3", font=("Malgun Gothic", 10, "bold"), foreground="#17C354")
+        self.log3_lbl.pack(anchor="w", pady=(0, 5), padx=(5, 0))
+        
+        self.log3 = scrolledtext.ScrolledText(f_log3, state="disabled", font=("Malgun Gothic", 9), 
+                                              bg="#F0FFF4", relief="flat", padx=10, pady=10, height=22)
+        self.log3.pack(fill="both", expand=True, padx=(5, 0))
+        
+        # 5. Status text
+        self.status_var = tk.StringVar(value="준비됨")
+        tk.Label(self.root, textvariable=self.status_var, bg="white", fg="#999999", 
+                 font=("Malgun Gothic", 9), anchor="e").pack(side="bottom", fill="x", padx=20, pady=5)
+
+    def append_log(self, widget, msg):
+        widget.config(state="normal")
+        widget.insert(tk.END, msg + "\n")
+        
+        # Truncate
+        num_lines = int(widget.index('end-1c').split('.')[0])
+        if num_lines > 400:
+            widget.delete('1.0', f'{num_lines - 400}.0')
+            
+        widget.see(tk.END)
+        widget.config(state="disabled")
+
+    def load_config(self):
+        if os.path.exists(self.config_file):
+            try:
+                with open(self.config_file, 'r', encoding='utf-8') as f:
+                    c = json.load(f)
+                    self.url_var.set(c.get('url', ''))
+                    self.sheet1_var.set(c.get('sheet_name_1', ''))
+                    self.sheet2_var.set(c.get('sheet_name_2', ''))
+                    self.sheet3_var.set(c.get('sheet_name_3', ''))
+                    self.interval_var.set(c.get('interval', 90))
+            except: pass
+
+    def save_config(self):
+        c = {
+            'url': self.url_var.get(),
+            'sheet_name_1': self.sheet1_var.get(),
+            'sheet_name_2': self.sheet2_var.get(),
+            'sheet_name_3': self.sheet3_var.get(),
+            'interval': self.interval_var.get()
+        }
+        with open(self.config_file, 'w', encoding='utf-8') as f:
+            json.dump(c, f, indent=4)
+        return c
+
+    def start_all(self):
+        config = self.save_config()
+        self.monitors = []
+        
+        # 로그창 라벨 업데이트
+        if self.sheet1_var.get():
+            self.log1_lbl.config(text=f"[{self.sheet1_var.get()}] 모니터링")
+        if self.sheet2_var.get():
+            self.log2_lbl.config(text=f"[{self.sheet2_var.get()}] 모니터링")
+        if self.sheet3_var.get():
+            self.log3_lbl.config(text=f"[{self.sheet3_var.get()}] 모니터링")
+
+        # 버튼 상태 전환
+        self.start_btn.set_state("disabled")
+        self.stop_btn.set_state("normal", color="#FFB7B2") # 활성화 색상 복구
+        
+        self.status_var.set("모니터링 시작 중...")
+        
+        # 시트 1
+        if config['sheet_name_1']:
+            m1 = CafeMonitor(1, config, 
+                             lambda m: self.root.after(0, self.append_log, self.log1, m),
+                             lambda s: self.status_var.set(s))
+            t1 = threading.Thread(target=m1.run, daemon=True)
+            t1.start()
+            self.monitors.append(m1)
+            # self.threads.append(t1)
+
+        # 시트 2
+        if config['sheet_name_2']:
+            time.sleep(1) # 간격 살짝
+            m2 = CafeMonitor(2, config, 
+                             lambda m: self.root.after(0, self.append_log, self.log2, m),
+                             lambda s: self.status_var.set(s))
+            t2 = threading.Thread(target=m2.run, daemon=True)
+            t2.start()
+            self.monitors.append(m2)
+
+        # 시트 3
+        if config['sheet_name_3']:
+            time.sleep(1)
+            m3 = CafeMonitor(3, config, 
+                             lambda m: self.root.after(0, self.append_log, self.log3, m),
+                             lambda s: self.status_var.set(s))
+            t3 = threading.Thread(target=m3.run, daemon=True)
+            t3.start()
+            self.monitors.append(m3)
+
+    def stop_all(self):
+        if messagebox.askyesno("중지 확인", "정말 작업을 중지하시겠습니까?"):
+            for m in self.monitors:
+                m.stop_event.set()
+            
+            self.start_btn.set_state("normal", color="#89CFF0")
+            self.stop_btn.set_state("disabled")
+            self.status_var.set("작업 중지됨")
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = CafeCommentGUI(root)
+    root.mainloop()

@@ -1,0 +1,13 @@
+# ⚠ 공개 저장소입니다 — 아래 파일은 절대 올라가면 안 됩니다.
+service_account.json
+credentials.json
+comment_config.json
+update.json
+.clasp.json
+checkpoint_*.txt
+comment_log.txt
+*.log
+dist/
+build/
+__pycache__/
+*.pyc

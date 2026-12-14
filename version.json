@@ -1,0 +1,10 @@
+{
+  "version": "1.0.0",
+  "notes": "첫 배포 · 네이버 헤드리스 차단 대응 · 대기 중 확인 시각 기록",
+  "files": [
+    {
+      "name": "cafecomment.py",
+      "sha256": "a20ccd21b077cd2b79b2e5ff4ae5919f7affbfc6ed4f2b32bf62bd847cfe4de1"
+    }
+  ]
+}
