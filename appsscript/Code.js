@@ -20,9 +20,9 @@ const SHEET_ID = 'YOUR_GOOGLE_ID';
 //   (성예사는 별도 Apps Script 가 대략 1시간마다 기록 → 넉넉히 3시간)
 // cacheSec = 이 시간(초) 동안은 시트를 다시 읽지 않고 저장해 둔 값을 보여준다
 const TABS = [
-  { name: '성예사', label: '성예사', staleMin: 180, cacheSec: 300 },
-  { name: '카페', label: '네이버 카페', staleMin: 15, cacheSec: 20 },
-  { name: '카페(자동)', label: '네이버 카페(자동)', staleMin: 15, cacheSec: 20 }
+  { name: '성예사', label: '성예사', staleMin: 180, cacheSec: 600 },
+  { name: '카페', label: '네이버 카페', staleMin: 15, cacheSec: 30 },
+  { name: '카페(자동)', label: '네이버 카페(자동)', staleMin: 15, cacheSec: 30 }
 ];
 
 function doGet() {

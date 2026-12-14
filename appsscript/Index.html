@@ -179,7 +179,7 @@
 <script>
 // 감시기가 D1에 마지막으로 기록한 시각이 이보다 오래되면 '멈춤 의심'
 var STALE_MIN = 15;
-var AUTO_REFRESH_SEC = 30;
+var AUTO_REFRESH_SEC = 60;
 var PAGE = 150;
 var COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)'];
 
@@ -289,7 +289,7 @@ function load(force) {
       });
       document.getElementById('err').innerHTML = '';
       var g = new Date(DATA.generatedAt);
-      document.getElementById('ts').textContent = '시트 기준 ' + g.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + AUTO_REFRESH_SEC + '초마다 자동 새로고침';
+      document.getElementById('ts').textContent = '시트 기준 ' + g.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) + ' · ' + (AUTO_REFRESH_SEC >= 60 ? AUTO_REFRESH_SEC / 60 + '분' : AUTO_REFRESH_SEC + '초') + '마다 자동 새로고침';
       render();
       btn.disabled = false; btn.textContent = '새로고침';
     })
