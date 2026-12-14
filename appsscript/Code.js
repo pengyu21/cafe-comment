@@ -2,7 +2,8 @@
  * 카페 댓글 대시보드 (웹앱)
  * ------------------------------------------------------------
  * 댓글 감시기들이 채우는 구글 시트 3개 탭(성예사 · 카페 · 카페(자동))을 읽어서 보여준다.
- * 읽기 전용 — 시트에는 아무것도 쓰지 않는다.
+ * 시트에 쓰는 것은 정지/실행 버튼뿐 — '감시제어' 탭에 [감시기 탭 | 실행/정지 | 바꾼 시각 | 바꾼 곳] 을 적는다.
+ *   감시기(v1.0.10~)가 1분마다 이 값을 보고 일시정지하거나 이어서 실행한다.
  * 텔레그램 알림: watchMonitors() 가 5분마다 D1 상태를 보고 켜짐/꺼짐/멈춤이 바뀌면 알린다.
  *
  * 시트 구조 (각 탭 공통)
@@ -24,6 +25,9 @@ const TABS = [
   { name: '카페', label: '네이버 카페', staleMin: 15, cacheSec: 30 },
   { name: '카페(자동)', label: '네이버 카페(자동)', staleMin: 15, cacheSec: 30 }
 ];
+// 정지/실행 버튼을 보여줄 탭 (성예사는 별도 Apps Script 가 수집 → 버튼 없음)
+const CONTROL_TAB = '감시제어';
+const CONTROLLABLE = ['카페', '카페(자동)'];
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
@@ -45,7 +49,51 @@ function getData(force) {
     }
     return s;
   });
-  return '{"generatedAt":' + JSON.stringify(new Date().toISOString()) + ',"tabs":[' + parts.join(',') + ']}';
+  let control = force ? null : cache.get('control');
+  if (!control) {
+    ss = ss || SpreadsheetApp.openById(SHEET_ID);
+    control = JSON.stringify(readControl_(ss));
+    cache.put('control', control, 10);
+  }
+  return '{"generatedAt":' + JSON.stringify(new Date().toISOString()) + ',"control":' + control + ',"tabs":[' + parts.join(',') + ']}';
+}
+
+/** '감시제어' 탭 → { '카페': { cmd: '정지', at: '2026-12-14 17:02', by: '대시보드' }, … } */
+function readControl_(ss) {
+  const out = {};
+  const sh = ss.getSheetByName(CONTROL_TAB);
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 4).getDisplayValues().forEach(function (r) {
+    if (r[0]) out[r[0]] = { cmd: String(r[1]).trim() === '정지' ? '정지' : '실행', at: r[2], by: r[3] };
+  });
+  return out;
+}
+
+/** 화면의 정지/실행 버튼 → google.script.run.setCommand('카페', '정지') */
+function setCommand(tabName, cmd) {
+  if (CONTROLLABLE.indexOf(tabName) < 0) throw new Error('버튼으로 바꿀 수 없는 탭: ' + tabName);
+  if (cmd !== '정지' && cmd !== '실행') throw new Error('명령은 정지 또는 실행만 가능');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = SpreadsheetApp.openById(SHEET_ID);
+    let sh = ss.getSheetByName(CONTROL_TAB);
+    if (!sh) {
+      sh = ss.insertSheet(CONTROL_TAB);
+      sh.getRange(1, 1, 1, 4).setValues([['감시기 탭', '명령(실행/정지)', '바꾼 시각', '바꾼 곳']]);
+    }
+    const last = sh.getLastRow();
+    const names = last >= 2 ? sh.getRange(2, 1, last - 1, 1).getDisplayValues().map(function (r) { return r[0]; }) : [];
+    const i = names.indexOf(tabName);
+    const row = i >= 0 ? i + 2 : Math.max(last, 1) + 1;
+    const now = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm');
+    sh.getRange(row, 1, 1, 4).setValues([[tabName, cmd, now, '대시보드']]);
+    SpreadsheetApp.flush();
+    CacheService.getScriptCache().remove('control');
+    return readControl_(ss);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function readTab_(ss, tab) {
@@ -159,6 +207,7 @@ function monitorStatus_(d1, staleMin) {
   const mins = at ? Math.floor((Date.now() - at.getTime()) / 60000) : null;
   if (/중지됨|종료됨/.test(text)) return { st: 'off', why: text.split('\n')[0], mins: mins };
   if (mins == null || mins > staleMin) return { st: 'stale', mins: mins };
+  if (/일시정지/.test(text)) return { st: 'off', why: '일시정지 (대시보드에서 정지)', mins: mins };
   if (/크롬 재시도/.test(text)) return { st: 'chrome', why: text.split('\n')[0], mins: mins };
   return { st: 'on', mins: mins };
 }

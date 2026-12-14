@@ -75,7 +75,13 @@
     box-shadow: var(--shadow); overflow: hidden;
   }
   .col-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--border); border-top: 3px solid var(--cc); background: var(--surface); }
-  .col-title { display: flex; align-items: center; gap: 8px; }
+  /* 세 칸의 머리 높이를 똑같이: 제목 줄·상태 두 줄을 고정 높이로 (아래 목록이 같은 높이에서 시작) */
+  .col-title { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+  .ctl { margin-left: auto; padding: 3px 12px; font-size: 12px; font-weight: 700; border-radius: 99px; white-space: nowrap; }
+  .ctl.stop { color: var(--crit); border-color: var(--crit); background: var(--surface); }
+  .ctl.stop:hover { background: var(--crit-soft); }
+  .ctl.run { color: #fff; background: var(--accent); border-color: var(--accent); }
+  .ctl.run:hover { filter: brightness(1.08); }
   .col-name { font-weight: 700; font-size: 15px; color: var(--cc); }
   .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
   .pill.ok { background: var(--accent-soft); color: var(--accent); }
@@ -86,7 +92,7 @@
   .counts b { font-size: 18px; font-variant-numeric: tabular-nums; margin: 0 2px 0 4px; }
   .counts .c-new b { color: var(--hot); }
   .counts .c-skip { color: var(--text-2); }
-  .status-line { color: var(--text-2); font-size: 12px; margin-top: 4px; line-height: 1.6; }
+  .status-line { color: var(--text-2); font-size: 12px; margin-top: 4px; line-height: 1.6; min-height: 3.2em; }
   .status-line .v { color: var(--text); font-weight: 600; }
   .status-line.bad, .status-line.bad .v { color: var(--crit); }
   .col-list { flex: 1; overflow-y: auto; min-height: 0; }
@@ -182,6 +188,9 @@ var STALE_MIN = 15;
 var AUTO_REFRESH_SEC = 60;
 var PAGE = 150;
 var COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)'];
+// 정지/실행 버튼이 있는 탭 (성예사는 별도 Apps Script 수집이라 없음)
+var CONTROLLABLE = ['카페', '카페(자동)'];
+var ctlBusy = {};
 
 var DATA = null;
 var state = loadState();
@@ -242,7 +251,9 @@ function monitorState(d1, staleMin) {
   var upd = at ? fmtTime(at) + ' (' + ago(at) + ')' : '';
   var s = { cls: 'ok', label: '정상', work: '', upd: upd, stale: stale, row: 0 };
 
-  if (/중지됨|종료됨/.test(text)) {
+  if (/일시정지/.test(text)) {
+    s.cls = 'wait'; s.label = '정지됨'; s.work = '대시보드에서 정지함 · 실행을 누르면 이어서 해요';
+  } else if (/중지됨|종료됨/.test(text)) {
     s.cls = 'bad'; s.label = '꺼짐'; s.work = text.split('\n')[0];
     s.upd = at ? fmtTime(at) + ' (' + ago(at) + ')' : ''; s.stale = false;
     return s;
@@ -344,9 +355,10 @@ function renderBoard() {
     var list = rows.slice(0, lim).map(renderPost).join('') ||
       '<div class="col-empty">' + (state.onlyNew ? '새로 확인할 댓글이 없어요' : '조건에 맞는 게시글이 없어요') + '</div>';
     if (rows.length > lim) list += '<button class="more" onclick="more(\'' + esc(t.name) + '\')">' + fmtNum(rows.length - lim) + '개 더 보기</button>';
+    var c = controlView(t);
     return '<section class="col" style="--cc:' + COLORS[t.idx % 3] + '">' +
       '<div class="col-head">' +
-        '<div class="col-title"><span class="col-name">' + esc(t.label || t.name) + '</span><span class="pill ' + st.cls + '">' + st.label + '</span></div>' +
+        '<div class="col-title"><span class="col-name">' + esc(t.label || t.name) + '</span><span class="pill ' + c.cls + '">' + c.label + '</span>' + c.btn + '</div>' +
         '<div class="counts"><span class="c-new">🟢 신규 댓글<b>' + fmtNum(newCnt) + '</b>개</span><span class="c-skip">🟡 스킵<b>' + fmtNum(skipCnt) + '</b>개</span></div>' +
         '<div class="status-line' + (st.stale ? ' bad' : '') + '">' +
           (st.work ? '작업 행 ➡️ <span class="v">' + esc(st.work) + '</span><br>' : '') +
@@ -356,6 +368,38 @@ function renderBoard() {
       '<div class="col-list">' + list + '</div>' +
     '</section>';
   }).join('') + '</div>';
+}
+
+// 정지/실행 버튼과 상태 배지. 버튼은 시트 '감시제어' 탭에 명령을 적고, 감시기가 1분 안에 따른다.
+function controlView(t) {
+  var st = t.st, out = { cls: st.cls, label: st.label, btn: '' };
+  if (CONTROLLABLE.indexOf(t.name) < 0 || t.missing) return out;
+  var cmd = ((DATA.control || {})[t.name] || {}).cmd || '실행';
+  var paused = st.label === '정지됨';
+  if (cmd === '정지' && !paused && !st.stale && st.label !== '꺼짐') { out.cls = 'wait'; out.label = '정지 요청됨 · 1분 안에'; }
+  if (cmd === '실행' && paused) { out.cls = 'wait'; out.label = '실행 요청됨 · 1분 안에'; }
+  var off = st.label === '꺼짐' || st.stale;   // 프로그램 자체가 꺼져 있으면 버튼으로 켤 수 없다
+  var next = cmd === '정지' ? '실행' : '정지';
+  var busy = ctlBusy[t.name];
+  out.btn = '<button class="ctl ' + (next === '실행' ? 'run' : 'stop') + '"' +
+    (off || busy ? ' disabled' : '') +
+    ' title="' + (off ? '감시 프로그램이 꺼져 있어요. PC에서 CafeComment.exe 를 켜야 해요' : (next === '정지' ? '감시를 잠시 멈춰요 (프로그램은 켜진 채로)' : '멈춘 곳부터 이어서 감시해요')) + '"' +
+    ' onclick="sendCmd(\'' + esc(t.name) + '\',\'' + next + '\')">' +
+    (busy ? '보내는 중…' : (next === '정지' ? '⏸ 정지' : '▶ 실행')) + '</button>';
+  return out;
+}
+function sendCmd(name, cmd) {
+  var t = DATA.tabs.filter(function (x) { return x.name === name; })[0];
+  var label = t ? (t.label || t.name) : name;
+  if (!confirm(label + ' 감시를 ' + (cmd === '정지' ? '정지할까요?\n1분 안에 멈추고, 실행을 누르면 멈춘 곳부터 이어서 해요.' : '다시 실행할까요?\n1분 안에 이어서 감시해요.'))) return;
+  ctlBusy[name] = true; render();
+  google.script.run
+    .withSuccessHandler(function (control) { ctlBusy[name] = false; DATA.control = control; render(); })
+    .withFailureHandler(function (e) {
+      ctlBusy[name] = false; render();
+      document.getElementById('err').innerHTML = '<div class="err">명령을 보내지 못했어요: ' + esc(e && e.message || e) + '</div>';
+    })
+    .setCommand(name, cmd);
 }
 
 function renderPost(p) {

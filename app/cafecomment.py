@@ -8,6 +8,7 @@ import queue
 import subprocess
 import time
 import logging
+import requests
 from datetime import datetime
 from pytz import timezone
 import gspread
@@ -128,6 +129,110 @@ PC_NAME = os.environ.get("COMPUTERNAME", "") or "PC 미상"
 
 def _with_pc(text):
     return f"{text}\nPC: {PC_NAME}"
+
+
+# ── 크롬 없이 네이버 카페 API로 읽기 (v1.0.10) ──────────────────────
+# 감시하는 글은 모두 공개 글이라 로그인 없이 카페 웹페이지가 내부에서 쓰는 주소로 읽을 수 있다.
+# 글 하나 0.4초 · 메모리 거의 안 씀. 크롬은 API 로 못 읽은 글이 있을 때만 그때 띄운다.
+# (공식 API 가 아니므로 네이버가 형식을 바꾸면 자동으로 크롬 방식으로 넘어간다)
+API_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Referer": "https://cafe.naver.com/",
+}
+API_TIMEOUT = 15
+ROW_GAP_SEC = 5   # 글 하나 읽고 다음 글까지 쉬는 시간(네이버·구글 시트에 요청이 몰리지 않게)
+_KST = timezone('Asia/Seoul')
+_CAFE_URL_RE = re.compile(r"cafe\.naver\.com/(?:ca-fe/cafes/)?([A-Za-z0-9_\-]+)/(?:articles/)?(\d+)")
+_cafe_id_cache = {}
+_cafe_id_lock = threading.Lock()
+
+
+# ── 대시보드 정지/실행 버튼 (v1.0.10) ─────────────────────────────
+# 웹 대시보드의 버튼이 시트 '감시제어' 탭에 [감시기 탭 이름 | 실행/정지 | 바꾼 시각] 을 적는다.
+# 감시기는 1분마다 이 값을 확인해 '정지'면 일시정지하고, '실행'으로 바뀌면 하던 행부터 이어서 한다.
+# 정지 중에도 D1 에 '일시정지 …\n확인: 시각' 을 1분마다 적어, 프로그램이 꺼진 것과 구분되게 한다.
+CONTROL_TAB = "감시제어"
+CONTROL_CHECK_SEC = 60
+_CONTROL_LOCK = threading.Lock()
+
+
+class ArticleGone(Exception):
+    """삭제되었거나 존재하지 않는 글"""
+
+
+def _api_get(url, params=None):
+    r = requests.get(url, params=params, headers=API_HEADERS, timeout=API_TIMEOUT)
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        raise RuntimeError(f"API 응답이 JSON 이 아님 (HTTP {r.status_code})")
+
+
+def _cafe_id(club_url):
+    """카페 주소(feko 등) → 카페 번호. 한 번 알아낸 번호는 기억해 둔다."""
+    with _cafe_id_lock:
+        if club_url in _cafe_id_cache:
+            return _cafe_id_cache[club_url]
+    _, j = _api_get("https://apis.naver.com/cafe-web/cafe2/CafeGateInfo.json", {"cluburl": club_url})
+    cid = j["message"]["result"]["cafeInfoView"]["cafeId"]
+    with _cafe_id_lock:
+        _cafe_id_cache[club_url] = cid
+    return cid
+
+
+def _fmt_ms(ms):
+    """밀리초 시각 → 카페 화면과 같은 '2026.02.24. 17:32' 형식"""
+    return datetime.fromtimestamp(ms / 1000, _KST).strftime('%Y.%m.%d. %H:%M')
+
+
+def read_article_api(url):
+    """글 정보를 크롬과 같은 형식의 dict 로 돌려준다.
+    네이버 카페 글 주소가 아니면 None(→ 크롬으로 읽음), 삭제된 글이면 ArticleGone."""
+    m = _CAFE_URL_RE.search(url)
+    if m:
+        club, aid = m.group(1), m.group(2)
+    else:
+        q1 = re.search(r"clubid=(\d+)", url)
+        q2 = re.search(r"articleid=(\d+)", url)
+        if not (q1 and q2):
+            return None
+        club, aid = q1.group(1), q2.group(1)
+    cid = club if club.isdigit() else _cafe_id(club)
+
+    status, j = _api_get(f"https://apis.naver.com/cafe-web/cafe-articleapi/v2.1/cafes/{cid}/articles/{aid}",
+                         {"useCafeId": "true", "requestFrom": "A"})
+    res = j.get("result") or {}
+    if str(res.get("errorCode")) == "4003":
+        raise ArticleGone(res.get("reason") or "삭제된 글")
+    if "article" not in res:
+        raise RuntimeError(f"글 정보 없음 (HTTP {status}, {str(res.get('reason') or '')[:60]})")
+    art = res["article"]
+
+    count = int(art.get("commentCount") or 0)
+    data = {
+        "nickname": (art.get("writer") or {}).get("nick", ""),
+        "title": art.get("subject", ""),
+        "date": _fmt_ms(art["writeDate"]) if art.get("writeDate") else "",
+        "hit": f"{int(art.get('readCount') or 0):,}",
+        "cmt_nick": "", "cmt_date": "", "cmt_content": "댓글이 없습니다.", "cmt_count": str(count),
+    }
+    if count:
+        # 글 정보에 딸린 댓글은 오래된 10개뿐이라, 최신순 댓글 목록을 따로 받는다
+        _, cj = _api_get(f"https://apis.naver.com/cafe-web/cafe-articleapi/v2/cafes/{cid}/articles/{aid}/comments/pages/1",
+                         {"requestFrom": "A", "orderBy": "desc"})
+        items = ((cj.get("result") or cj).get("comments") or {}).get("items") or []
+        items = [c for c in items if not c.get("isDeleted")]
+        if items:
+            # 대댓글이 부모 댓글 밑에 붙어 오므로 시각이 가장 늦은 댓글을 고른다(크롬 방식과 같음)
+            last = max(items, key=lambda c: c.get("updateDate") or 0)
+            text = last.get("content") or ""
+            if not text and last.get("isSecret"):
+                text = "비밀댓글입니다."
+            data["cmt_nick"] = (last.get("writer") or {}).get("nick", "")
+            data["cmt_date"] = _fmt_ms(last["updateDate"]) if last.get("updateDate") else ""
+            data["cmt_content"] = text
+    return data
 
 
 def _short(msg):
@@ -333,6 +438,74 @@ class CafeMonitor:
         if self.stop_event.is_set():
             self.mark_stopped()
 
+    # ── 대시보드 정지/실행 ──
+    def _control_ws(self, create=False):
+        book = getattr(self, "book", None)
+        if book is None:
+            return None
+        with _CONTROL_LOCK:
+            try:
+                return book.worksheet(CONTROL_TAB)
+            except gspread.exceptions.WorksheetNotFound:
+                if not create:
+                    return None
+                try:
+                    ws = book.add_worksheet(CONTROL_TAB, rows=10, cols=4)
+                    ws.update("A1:D1", [["감시기 탭", "명령(실행/정지)", "바꾼 시각", "바꾼 곳"]])
+                    return ws
+                except Exception:
+                    return book.worksheet(CONTROL_TAB)   # 다른 감시기가 방금 만든 경우
+
+    def _set_command(self, cmd):
+        try:
+            ws = self._control_ws(create=True)
+            if ws is None:
+                return
+            now = datetime.now(_KST).strftime('%Y-%m-%d %H:%M')
+            names = ws.col_values(1)
+            row = names.index(self.sheet_name) + 1 if self.sheet_name in names else len(names) + 1
+            ws.update(f"A{row}:D{row}", [[self.sheet_name, cmd, now, f"감시기({PC_NAME})"]])
+            self._cmd_cache = (time.time(), cmd)
+        except Exception as e:
+            self.log(f"감시제어 탭 기록 실패: {_short(e)[:100]}")
+
+    def _command(self):
+        """'정지' 또는 '실행'. 1분에 한 번만 시트를 읽는다(못 읽으면 '실행'으로 본다)."""
+        at, cmd = getattr(self, "_cmd_cache", (0, "실행"))
+        if time.time() - at < CONTROL_CHECK_SEC:
+            return cmd
+        cmd = "실행"
+        try:
+            ws = self._control_ws()
+            if ws is not None:
+                for r in ws.get_all_values()[1:]:
+                    if r and r[0] == self.sheet_name and len(r) > 1 and r[1].strip() == "정지":
+                        cmd = "정지"
+        except Exception:
+            cmd = getattr(self, "_cmd_cache", (0, "실행"))[1]   # 일시적 읽기 실패면 직전 값 유지
+        self._cmd_cache = (time.time(), cmd)
+        return cmd
+
+    def _pause_if_requested(self):
+        """대시보드에서 '정지'를 눌렀으면 '실행'을 누를 때까지 멈춘다. 중지 버튼이면 False."""
+        if self._command() != "정지":
+            return True
+        self.cleanup_driver()
+        self.log("⏸ 대시보드에서 정지함 — '실행'을 누르면 이어서 합니다")
+        while not self.stop_event.is_set():
+            self.status_callback(f"[{self.sheet_name}] 일시정지 (대시보드)")
+            try:
+                now_str = datetime.now(_KST).strftime('%Y-%m-%d %H:%M')
+                self.sheet.update('D1', _with_pc(f"일시정지 (대시보드에서 정지)\n확인: {now_str}"))
+            except Exception:
+                pass
+            if self.stop_event.wait(CONTROL_CHECK_SEC):
+                return False
+            if self._command() != "정지":
+                self.log("▶ 대시보드에서 실행함 — 이어서 감시합니다")
+                return True
+        return False
+
     def mark_stopped(self, why="작업 중지됨"):
         """D1 에 중지 표시 → 웹 대시보드·텔레그램 알림이 '꺼짐'으로 인식한다."""
         if self.sheet is None or getattr(self, '_marked', False):
@@ -383,6 +556,8 @@ class CafeMonitor:
             sheet = client.open_by_url(self.url)
             cafe_sheet = sheet.worksheet(self.sheet_name)
             self.sheet = cafe_sheet
+            self.book = sheet
+            self._set_command('실행')   # 프로그램을 직접 켰다 = 실행하겠다는 뜻
             try:
                 cafe_sheet.update('D1', _with_pc(f"감시 시작\n확인: {datetime.now(timezone('Asia/Seoul')).strftime('%Y-%m-%d %H:%M')}"))
             except Exception:
@@ -405,16 +580,15 @@ class CafeMonitor:
                 self.log(f"{start_row}행부터 시작")
             except: pass
 
-        self.log("브라우저(크롬) 실행 중... 처음 실행하는 PC는 1~2분 걸릴 수 있어요")
-        if not self.ensure_driver(cafe_sheet): return
-        self.log(f"브라우저 준비 완료 → {start_row}행부터 감시 시작")
+        # v1.0.10: 크롬 없이 API 로 읽는다. 크롬은 API 로 못 읽은 글이 나올 때만 띄운다.
+        self.log(f"API 방식으로 감시 시작 → {start_row}행부터 (글 사이 {ROW_GAP_SEC}초 쉼)")
         start_row_cycle = 0
 
         while not self.stop_event.is_set():
-            # 30행 주기 리부트
-            if start_row_cycle > 0 and start_row_cycle % 30 == 0:
-                # self.log("메모리 정리(재부팅)") # 생략
-                if not self.ensure_driver(cafe_sheet): return
+            if not self._pause_if_requested(): return
+            # 30행마다 (크롬을 띄웠던 경우에만) 크롬을 닫아 메모리 정리 — 필요하면 다음에 새로 띄움
+            if start_row_cycle > 0 and start_row_cycle % 30 == 0 and self.driver is not None:
+                self.cleanup_driver()
 
             self.status_callback(f"[{self.sheet_name}] 작업 중: {start_row}행")
             
@@ -451,6 +625,7 @@ class CafeMonitor:
                     
                     # 1분마다 상태 업데이트 및 D1 저장
                     if remaining % 60 == 0:
+                        if not self._pause_if_requested(): return
                         mins_left = remaining // 60
                         self.status_callback(f"[{self.sheet_name}] 대기 중... {mins_left}분 남음")
                         
@@ -468,135 +643,147 @@ class CafeMonitor:
                 # 리셋
                 start_row = 3
                 start_row_cycle = 0
-                if not self.ensure_driver(cafe_sheet): return
                 continue
 
-            if self.driver is None and not self.ensure_driver(cafe_sheet): return
-            
-            # --- 데이터 추출 로직 ---
-            data = {
-                "nickname": "", "title": "", "date": "", "hit": "",
-                "cmt_nick": "", "cmt_date": "", "cmt_content": "", "cmt_count": ""
-            }
-            
+            # --- 데이터 추출: API 먼저, 안 되면 크롬 ---
+            data = None
             try:
-                self.driver.get(url_val)
-                # 페이지를 본문까지만 기다리므로(eager) 글 영역(iframe)이 붙을 때까지 기다렸다 들어간다
-                WebDriverWait(self.driver, 15).until(
-                    EC.frame_to_be_available_and_switch_to_it("cafe_main"))
-                
-                # 최신순 댓글 정렬 버튼
                 try:
-                    btn = WebDriverWait(self.driver, 5).until(
-                        EC.element_to_be_clickable((By.XPATH, "//div[@class='CommentBox']//a[contains(text(), '최신순')]"))
-                    )
-                    btn.click()
-                    time.sleep(1)
-                except:
-                    try:
-                        btn = self.driver.find_element(By.CSS_SELECTOR, "#app > div > div > div.ArticleContentBox > div.article_container > div.CommentBox > div.comment_option > div > ul > li:nth-child(2) > a")
-                        btn.click()
-                        time.sleep(1)
-                    except: pass
-                
-                WebDriverWait(self.driver, 8).until(EC.presence_of_element_located((By.CLASS_NAME, "nick_box")))
-                
-                from bs4 import BeautifulSoup
-                soup = BeautifulSoup(self.driver.page_source, "html.parser")
-                
-                nick = soup.find("div", class_="nick_box")
-                if nick: data["nickname"] = nick.text.strip()
-                
-                tit = soup.find("h3", class_="title_text")
-                if tit: data["title"] = tit.text.strip()
-                
-                dt = soup.find("span", class_="date")
-                if dt: data["date"] = dt.text.strip()
-                
-                ht = soup.find("span", class_="count")
-                if ht: data["hit"] = ht.text.strip().replace("조회", "").strip()
+                    data = read_article_api(url_val)
+                except ArticleGone:
+                    self.log(f"[{start_row}행] 삭제되었거나 없는 글 → 건너뜀", simplified=True)
+                    raise _SkipRow()
+                except Exception as e:
+                    self.log(f"[{start_row}행] API 로 못 읽음 → 크롬으로 읽기 (이유: {_short(e)[:100]})")
 
-                cmts = soup.find_all("div", class_="comment_box")
-                
-                # 전체 댓글 수
-                num_el = soup.find("strong", class_="num")
-                if num_el:
-                    data["cmt_count"] = num_el.text.strip()
-                else:
-                    data["cmt_count"] = str(len(cmts))
+                if data is None:
+                    if self.driver is None:
+                        self.log("크롬 실행 중... (API 로 못 읽은 글이 있을 때만)")
+                        if not self.ensure_driver(cafe_sheet): return
+                    data = self._read_with_chrome(url_val)
 
-                if not cmts:
-                    data["cmt_content"] = "댓글이 없습니다."
-                    if not data["cmt_count"]: data["cmt_count"] = "0"
-                else:
-                    infos = []
-                    for c in cmts:
-                        i = {}
-                        n = c.find("a", class_="comment_nickname")
-                        i['n'] = n.text.strip() if n else ""
-                        t = c.find("span", class_="text_comment")
-                        i['t'] = t.text.strip() if t else ""
-                        d = c.find("span", class_="comment_info_date")
-                        i['d'] = d.text.strip() if d else ""
-                        infos.append(i)
-                    
-                    infos.sort(key=lambda x: x.get('d', ""), reverse=True)
-                    recent = infos[0]
-                    data["cmt_nick"] = recent['n']
-                    data["cmt_date"] = recent['d']
-                    data["cmt_content"] = recent['t']
-
-                # 배치 저장
+                # 배치 저장 — B, D~H, J~K, D1 을 한 번의 요청으로 쓴다(구글 시트 쓰기 한도 절약)
                 # C열(URL)은 시트의 수식(ARRAYFORMULA 등)과 충돌하여 #REF! 에러가 나지 않도록 쓰기에서 제외합니다.
                 for attempt in range(3):
                     try:
-                        # B열 (닉네임)
-                        cafe_sheet.update(f"B{start_row}", [[data["nickname"]]])
-                        time.sleep(0.5)
-                        
-                        # D~H열 (날짜, 제목, 댓글 정보)
-                        batch_dh = [data["date"], data["title"], data["cmt_nick"], data["cmt_date"], data["cmt_content"]]
-                        cafe_sheet.update(f"D{start_row}:H{start_row}", [batch_dh])
-                        time.sleep(0.5)
-                        
-                        # J~K열 (댓글수, 조회수)
-                        batch_jk = [data["cmt_count"], data["hit"]]
-                        cafe_sheet.update(f"J{start_row}:K{start_row}", [batch_jk])
-                        time.sleep(0.5)
-                        
                         curr = datetime.now(seoul_timezone).strftime('%Y-%m-%d %H:%M')
                         msg = f"{start_row}행 {data['nickname']}\n업데이트 시각: {curr}"
-                        cafe_sheet.update('D1', _with_pc(msg))
-                        
-                        # 요청하신 로그 포맷: [시각] [행] [B열값] - 완료
+                        cafe_sheet.batch_update([
+                            {"range": f"B{start_row}", "values": [[data["nickname"]]]},
+                            {"range": f"D{start_row}:H{start_row}",
+                             "values": [[data["date"], data["title"], data["cmt_nick"], data["cmt_date"], data["cmt_content"]]]},
+                            {"range": f"J{start_row}:K{start_row}", "values": [[data["cmt_count"], data["hit"]]]},
+                            {"range": "D1", "values": [[_with_pc(msg)]]},
+                        ])
                         log_time = datetime.now().strftime("%H:%M:%S")
-                        log_msg = f"[{log_time}] [{start_row}행] [{data['nickname']}] - 완료"
-                        self.log(log_msg, simplified=True)
+                        self.log(f"[{log_time}] [{start_row}행] [{data['nickname']}] - 완료", simplified=True)
                         break
                     except Exception as e:
                         if "Quota exceeded" in str(e):
                             self.log(f"쿼터 초과. 65초 대기 ({attempt+1}/3)")
-                            time.sleep(65)
+                            if self.stop_event.wait(65): return
                         else:
                             self.log(f"쓰기 실패: {e}")
                             break
-                            
+
+            except _SkipRow:
+                pass
             except Exception as e:
                 err_str = str(e)
                 if "Symbols not available" in err_str or not err_str.strip():
-                    self.log("일시적인 브라우저 오류 → 크롬 다시 시작")
+                    self.log("일시적인 브라우저 오류 → 크롬 닫고 다음 글로")
                 elif 'receiving message from renderer' in err_str or 'timed out' in err_str.lower():
-                    self.log("크롬 응답 없음(시간 초과) → 크롬 다시 시작")
+                    self.log("크롬 응답 없음(시간 초과) → 크롬 닫고 다음 글로")
                 else:
-                    self.log(f"오류: {e} → 크롬 다시 시작")
-                
-                time.sleep(2) # 잠시 대기
-                if not self.ensure_driver(cafe_sheet): return
+                    self.log(f"오류: {_short(e)} → 크롬 닫고 다음 글로")
+                # 크롬은 다음에 필요할 때 새로 띄운다
+                self.cleanup_driver()
 
             start_row += 1
             start_row_cycle += 1
             with open(self.checkpoint_file, 'w') as f:
                 f.write(str(start_row))
+            # 글 사이 쉬는 시간 (중지 누르면 바로 멈춤)
+            if self.stop_event.wait(ROW_GAP_SEC):
+                break
+
+    def _read_with_chrome(self, url_val):
+        """API 로 못 읽은 글만 크롬으로 읽는다 (예전 방식 그대로)."""
+        data = {
+            "nickname": "", "title": "", "date": "", "hit": "",
+            "cmt_nick": "", "cmt_date": "", "cmt_content": "", "cmt_count": ""
+        }
+        self.driver.get(url_val)
+        # 페이지를 본문까지만 기다리므로(eager) 글 영역(iframe)이 붙을 때까지 기다렸다 들어간다
+        WebDriverWait(self.driver, 15).until(
+            EC.frame_to_be_available_and_switch_to_it("cafe_main"))
+        
+        # 최신순 댓글 정렬 버튼
+        try:
+            btn = WebDriverWait(self.driver, 5).until(
+                EC.element_to_be_clickable((By.XPATH, "//div[@class='CommentBox']//a[contains(text(), '최신순')]"))
+            )
+            btn.click()
+            time.sleep(1)
+        except:
+            try:
+                btn = self.driver.find_element(By.CSS_SELECTOR, "#app > div > div > div.ArticleContentBox > div.article_container > div.CommentBox > div.comment_option > div > ul > li:nth-child(2) > a")
+                btn.click()
+                time.sleep(1)
+            except: pass
+        
+        WebDriverWait(self.driver, 8).until(EC.presence_of_element_located((By.CLASS_NAME, "nick_box")))
+        
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(self.driver.page_source, "html.parser")
+        
+        nick = soup.find("div", class_="nick_box")
+        if nick: data["nickname"] = nick.text.strip()
+        
+        tit = soup.find("h3", class_="title_text")
+        if tit: data["title"] = tit.text.strip()
+        
+        dt = soup.find("span", class_="date")
+        if dt: data["date"] = dt.text.strip()
+        
+        ht = soup.find("span", class_="count")
+        if ht: data["hit"] = ht.text.strip().replace("조회", "").strip()
+
+        cmts = soup.find_all("div", class_="comment_box")
+        
+        # 전체 댓글 수
+        num_el = soup.find("strong", class_="num")
+        if num_el:
+            data["cmt_count"] = num_el.text.strip()
+        else:
+            data["cmt_count"] = str(len(cmts))
+
+        if not cmts:
+            data["cmt_content"] = "댓글이 없습니다."
+            if not data["cmt_count"]: data["cmt_count"] = "0"
+        else:
+            infos = []
+            for c in cmts:
+                i = {}
+                n = c.find("a", class_="comment_nickname")
+                i['n'] = n.text.strip() if n else ""
+                t = c.find("span", class_="text_comment")
+                i['t'] = t.text.strip() if t else ""
+                d = c.find("span", class_="comment_info_date")
+                i['d'] = d.text.strip() if d else ""
+                infos.append(i)
+            
+            infos.sort(key=lambda x: x.get('d', ""), reverse=True)
+            recent = infos[0]
+            data["cmt_nick"] = recent['n']
+            data["cmt_date"] = recent['d']
+            data["cmt_content"] = recent['t']
+        return data
+
+
+class _SkipRow(Exception):
+    """이 행은 쓰지 않고 다음 행으로"""
+
 
 class RoundedButton(tk.Canvas):
     def __init__(self, parent, width, height, corner_radius, padding, color, text, command=None):
