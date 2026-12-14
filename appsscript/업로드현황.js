@@ -26,6 +26,9 @@ const UP_OVERDUE_MIN = 60;    // 예약이 이 시간(분) 넘게 밀리면 '밀
 const UP_ACTIVE_MIN = 30;     // 최근 이 시간(분) 안에 작업로그가 있으면 프로그램이 살아서 처리 중
 const UP_CACHE_SEC = 30;
 // 열 위치(0부터) — 프로그램 기본값과 같다. 머리글은 2행.
+// 프로그램 살아 있음 신호(v1.60~): 1행 Q1 = 'PC이름|YYYY-MM-DD HH:MM:SS|예약모드 ON/OFF|v버전' 2분마다, 닫으면 '종료'
+const UP_BEAT_COL = 16;       // Q (0부터)
+const UP_BEAT_STALE_MIN = 6;  // 2분마다 쓰므로 6분(3번 연속) 없으면 꺼진 것으로 봄
 const UC = { no: 0, name: 1, cafe: 4, board: 5, preset: 6, count: 7, sched: [9, 10, 11, 12], remain: 13 };
 
 function uploadPage_() {
@@ -131,6 +134,18 @@ function uploadStatus_() {
     }
   }
 
+  // 프로그램 켜짐/꺼짐 (Q1)
+  const beatRaw = String((v[0] || [])[UP_BEAT_COL] || '').trim();
+  const bp = beatRaw.split('|');
+  const program = { raw: beatRaw, pc: (bp[0] || '').trim(), at: (bp[1] || '').trim(), state: (bp[2] || '').trim(), version: (bp[3] || '').trim() };
+  const beatMs = kstMs_(program.at);
+  program.ageMin = beatMs == null ? null : Math.floor((now - beatMs) / 60000);
+  if (!beatRaw) program.status = 'unknown';
+  else if (/종료/.test(program.state)) program.status = 'closed';
+  else if (program.ageMin == null || program.ageMin > UP_BEAT_STALE_MIN) program.status = 'stale';
+  else if (/OFF/i.test(program.state)) program.status = 'modeOff';
+  else program.status = 'on';
+
   // 판정
   const captcha = reserved.concat(ready).filter(function (t) { return t.captcha; });
   const errors = reserved.concat(ready).filter(function (t) { return t.error; });
@@ -139,13 +154,27 @@ function uploadStatus_() {
   const active = activeMin != null && activeMin <= UP_ACTIVE_MIN;
   const reasons = [];
   let level = 'ok';
+  const at5 = function (t) { return t ? t.slice(5, 16) : '시각 미상'; };
+  if (program.status === 'closed') {
+    level = 'bad';
+    reasons.push({ level: 'bad', text: '프로그램 꺼짐 — ' + program.pc + ' 에서 ' + at5(program.at) + ' 에 종료' });
+  } else if (program.status === 'stale') {
+    level = 'bad';
+    reasons.push({ level: 'bad', text: '프로그램 꺼진 것 같음 — ' + program.pc + ' 에서 ' + minText_(program.ageMin || 0) + '째 신호 없음 (PC 꺼짐·멈춤)' });
+  } else if (program.status === 'modeOff') {
+    level = 'warn';
+    reasons.push({ level: 'warn', text: '프로그램은 켜져 있지만 예약 모드가 꺼져 있어요 (' + program.pc + ')' });
+  } else if (program.status === 'unknown') {
+    level = 'warn';
+    reasons.push({ level: 'warn', text: '프로그램 켜짐 여부를 알 수 없음 — PC 프로그램을 v1.60 이상으로 업데이트하면 표시돼요' });
+  }
   const names = function (list) {
     return list.slice(0, 3).map(function (t) { return t.name; }).join(', ') + (list.length > 3 ? ' 외 ' + (list.length - 3) + '명' : '');
   };
   if (overdue.length) {
     const worst = Math.max.apply(null, overdue.map(function (t) { return t.lateMin; }));
     if (active) {
-      level = 'warn';
+      if (level === 'ok') level = 'warn';
       reasons.push({ level: 'warn', text: '예약 ' + overdue.length + '건이 밀리는 중 (최대 ' + minText_(worst) + ') — 최근 ' + activeMin + '분 전 업로드가 있어 처리 중으로 봄' });
     } else {
       level = 'bad';
@@ -161,12 +190,13 @@ function uploadStatus_() {
     if (level === 'ok') level = 'warn';
     reasons.push({ level: 'warn', text: '업로드 에러 ' + errors.length + '건: ' + names(errors) });
   }
-  if (!reasons.length) reasons.push({ level: 'ok', text: '예약이 제때 처리되고 있어요' });
+  if (program.status === 'on') reasons.unshift({ level: 'ok', text: '프로그램 켜짐 · 예약모드 ON — ' + program.pc + ' (' + program.version + ', ' + (program.ageMin || 0) + '분 전 신호)' });
+  if (!reasons.some(function (x) { return x.level !== 'ok'; })) reasons.push({ level: 'ok', text: '예약이 제때 처리되고 있어요' });
 
   const nextUp = reserved.filter(function (t) { return !t.lateMin; })[0];
   return {
     generatedAt: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss'),
-    level: level, reasons: reasons,
+    level: level, reasons: reasons, program: program,
     counts: { ready: ready.length, reserved: reserved.length, done: done.length,
               captcha: captcha.length, error: errors.length, overdue: overdue.length },
     lastUploadAt: lastLogAt == null ? '' : Utilities.formatDate(new Date(lastLogAt), 'Asia/Seoul', 'yyyy-MM-dd HH:mm'),

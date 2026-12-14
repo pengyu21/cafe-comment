@@ -36,6 +36,11 @@
   .state li { padding: 2px 0; }
   .state li::before { content: '●'; color: var(--dot); margin-right: 6px; font-size: 10px; vertical-align: 1px; }
 
+  /* 프로그램 켜짐 줄 */
+  .prog { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; font-size: 13px; }
+  .prog .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .prog .pc { color: var(--text-2); background: var(--surface); border: 1px solid var(--border); border-radius: 99px; padding: 2px 10px; font-size: 12px; }
+
   /* 숫자 타일 */
   .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
   .tile { background: var(--surface); border-radius: 10px; box-shadow: var(--shadow); padding: 10px 12px; border-top: 3px solid var(--tc); }
@@ -117,7 +122,13 @@ function load(force) {
 
 function render() {
   var c = D.counts, lv = LV[D.level];
-  var state = '<div class="state" style="--lv:' + lv[0] + '"><div class="big">' + lv[1] + '</div><ul>' +
+  var pg = D.program || {};
+  var PST = { on: ['var(--ok)', '켜짐'], modeOff: ['var(--warn)', '켜짐 · 예약모드 OFF'], closed: ['var(--bad)', '꺼짐'], stale: ['var(--bad)', '꺼진 것 같음'], unknown: ['var(--text-3)', '알 수 없음'] }[pg.status] || ['var(--text-3)', '알 수 없음'];
+  var prog = '<div class="prog"><span class="dot" style="background:' + PST[0] + '"></span>프로그램 <b style="color:' + PST[0] + '">' + PST[1] + '</b>' +
+    (pg.pc ? '<span class="pc">🖥 실행 PC <b>' + esc(pg.pc) + '</b></span>' : '') +
+    (pg.version ? '<span class="pc">' + esc(pg.version) + '</span>' : '') +
+    (pg.at ? '<span class="pc">마지막 신호 ' + esc(short(pg.at.slice(0, 16))) + '</span>' : '') + '</div>';
+  var state = prog + '<div class="state" style="--lv:' + lv[0] + '"><div class="big">' + lv[1] + '</div><ul>' +
     D.reasons.map(function (r) { return '<li style="--dot:' + LV[r.level][0] + '">' + esc(r.text) + '</li>'; }).join('') + '</ul></div>';
 
   var tile = function (n, label, color, small) {
