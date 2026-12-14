@@ -189,6 +189,7 @@ function load(force) {
     })
     .withFailureHandler(function (e) {
       document.getElementById('err').innerHTML = '<div class="err">시트를 읽지 못했어요: ' + esc(e && e.message || e) + '</div>';
+      if (!DATA) document.getElementById('app').innerHTML = '';
       btn.disabled = false; btn.textContent = '다시 시도';
     })
     .getData(!!force);
