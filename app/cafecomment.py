@@ -54,7 +54,7 @@ class CafeMonitor:
              self.log_callback(msg)
         else:
             logging.info(f"[Monitor {self.monitor_id}] {msg}")
-            if any(k in msg for k in ["오류", "대기", "시작", "성공", "중단", "시스템 시간", "인증", "키 정보"]):
+            if any(k in msg for k in ["오류", "대기", "시작", "성공", "중단", "시스템 시간", "인증", "키 정보", "실패", "재시도", "브라우저", "행부터", "쿼터", "에러"]):
                  self.log_callback(f"[{timestamp}] {msg}")
 
     def get_credentials_path(self):
@@ -184,7 +184,9 @@ class CafeMonitor:
                 self.log(f"{start_row}행부터 시작")
             except: pass
 
+        self.log("브라우저(크롬) 실행 중... 처음 실행하는 PC는 1~2분 걸릴 수 있어요")
         if not self.ensure_driver(cafe_sheet): return
+        self.log(f"브라우저 준비 완료 → {start_row}행부터 감시 시작")
         start_row_cycle = 0
 
         while not self.stop_event.is_set():
