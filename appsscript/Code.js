@@ -1,7 +1,7 @@
 /**
  * 카페 댓글 대시보드 (웹앱)
  * ------------------------------------------------------------
- * cafecomment.py(댓글 감시기)가 채우는 구글 시트 3개 탭을 읽어서 보여준다.
+ * 댓글 감시기들이 채우는 구글 시트 3개 탭(성예사 · 카페 · 카페(자동))을 읽어서 보여준다.
  * 읽기 전용 — 시트에는 아무것도 쓰지 않는다.
  *
  * 시트 구조 (각 탭 공통)
@@ -14,12 +14,19 @@
  */
 
 const SHEET_ID = 'YOUR_GOOGLE_ID';
-const TABS = ['카페', '카페(기획자)', '카페(자동)'];
+// name = 시트 탭 이름, label = 화면 표시 이름,
+// staleMin = D1 기록이 이 시간(분)보다 오래되면 '멈춤 의심'
+//   (성예사는 별도 Apps Script 가 대략 1시간마다 기록 → 넉넉히 3시간)
+const TABS = [
+  { name: '성예사', label: '성예사', staleMin: 180 },
+  { name: '카페', label: '네이버 카페', staleMin: 15 },
+  { name: '카페(자동)', label: '네이버 카페(자동)', staleMin: 15 }
+];
 const CACHE_SEC = 60; // 여러 명이 동시에 열어도 시트를 1분에 한 번만 읽는다
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('카페 댓글 대시보드')
+    .setTitle('커뮤니티 댓글 대시보드')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
@@ -37,9 +44,10 @@ function getData(force) {
 
 function readSheet_() {
   const ss = SpreadsheetApp.openById(SHEET_ID);
-  const tabs = TABS.map(function (name) {
+  const tabs = TABS.map(function (tab) {
+    const name = tab.name;
     const sh = ss.getSheetByName(name);
-    if (!sh) return { name: name, missing: true, posts: [] };
+    if (!sh) return { name: name, label: tab.label, staleMin: tab.staleMin, missing: true, posts: [] };
 
     const head = sh.getRange(1, 1, 1, 8).getDisplayValues()[0];
     const last = sh.getLastRow();
@@ -56,7 +64,7 @@ function readSheet_() {
         skip: String(r[11]).toUpperCase() === 'TRUE'
       });
     });
-    return { name: name, status: head[3], newLabel: head[4], skipLabel: head[6], posts: posts };
+    return { name: name, label: tab.label, staleMin: tab.staleMin, status: head[3], newLabel: head[4], skipLabel: head[6], posts: posts };
   });
   return { generatedAt: new Date().toISOString(), tabs: tabs };
 }
