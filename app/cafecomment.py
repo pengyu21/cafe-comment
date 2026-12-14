@@ -8,7 +8,6 @@ import queue
 import subprocess
 import time
 import logging
-from logging.handlers import RotatingFileHandler
 from datetime import datetime
 from pytz import timezone
 import gspread
@@ -58,9 +57,37 @@ def _trim_old_log():
     except Exception:
         pass
 
+class _SizedFileHandler(logging.FileHandler):
+    """크기 제한 로그 파일. logging.handlers.RotatingFileHandler 와 같은 일을 한다.
+    ※ 런처 exe 에 logging.handlers 모듈이 들어 있지 않아서(v1.0.4 실행 오류 실측)
+      exe 에 이미 있는 logging 만으로 직접 구현한다."""
+    def __init__(self, filename, max_bytes, backups):
+        super().__init__(filename, encoding='utf-8', delay=True)
+        self.max_bytes, self.backups = max_bytes, backups
+
+    def emit(self, record):
+        try:
+            if os.path.exists(self.baseFilename) and os.path.getsize(self.baseFilename) >= self.max_bytes:
+                self._rotate()
+        except Exception:
+            pass
+        super().emit(record)
+
+    def _rotate(self):
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None
+        base = self.baseFilename
+        for i in range(self.backups, 0, -1):   # .1 → .2, 원본 → .1 (가장 오래된 것은 지움)
+            src = base if i == 1 else f"{base}.{i - 1}"
+            dst = f"{base}.{i}"
+            if os.path.exists(src):
+                if os.path.exists(dst):
+                    os.remove(dst)
+                os.rename(src, dst)
+
 _trim_old_log()
-_log_handler = RotatingFileHandler(LOG_FILE, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS,
-                                   encoding='utf-8', delay=True)
+_log_handler = _SizedFileHandler(LOG_FILE, LOG_MAX_BYTES, LOG_BACKUPS)
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(message)s', handlers=[_log_handler])
 # 셀레니움·urllib3 내부 경고(Retrying … Read timed out 등)는 파일을 도배하므로 막는다
 for _name in ('urllib3', 'selenium', 'WDM', 'googleapiclient', 'google'):

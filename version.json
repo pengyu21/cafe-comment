@@ -1,10 +1,10 @@
 {
-  "version": "1.0.5",
-  "notes": "크롬 실행 실패 이유를 로그와 시트 D1에 기록",
+  "version": "1.0.6",
+  "notes": "긴급: exe에 없는 logging.handlers 제거(실행 오류 수정) + 배포 전 exe 모듈 검사",
   "files": [
     {
       "name": "cafecomment.py",
-      "sha256": "7b752aad6c642a71471085cb8c34b14f2dcf324d19c1d586e228b8953f1d0557"
+      "sha256": "44738a7f4faff57fb22c4dabf5ea351d578d9d268453e6378ddd939622291e2e"
     }
   ]
 }
