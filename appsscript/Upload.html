@@ -129,7 +129,7 @@ function render() {
     tile(c.done, '완료됨', 'var(--c3)') +
     tile(c.overdue, '밀린 예약', c.overdue ? 'var(--bad)' : 'var(--border)', '60분 넘게 지난 예약') +
     tile(c.captcha + c.error, '캡차·에러', (c.captcha + c.error) ? 'var(--warn)' : 'var(--border)', '캡차 ' + c.captcha + ' · 에러 ' + c.error) +
-    '<div class="tile" style="--tc:var(--border)"><b style="font-size:16px;padding:4px 0">' + (D.lastUploadAt ? esc(short(D.lastUploadAt)) : '-') + '</b><span>마지막 업로드</span>' +
+    '<div class="tile" style="--tc:var(--border)"><b style="font-size:16px;padding:4px 0">' + (D.lastUploadAt ? esc(short(D.lastUploadAt)) : '-') + '</b><span>마지막 작업 기록</span>' +
       (D.lastUploadMin != null ? '<small>' + minText(D.lastUploadMin) + ' 전</small>' : '') + '</div>' +
   '</div>';
 
