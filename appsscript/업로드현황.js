@@ -50,16 +50,71 @@ function getUploadData(force) {
   return out;
 }
 
-function uploadStatus_() {
+/* 시트 읽기 — { v: 작업리스트 글자들, notes: 줄마다 J~M 메모, logs: 작업로그 마지막 15줄(B~H) }
+   SpreadsheetApp 은 저장된 결과가 없을 때 7~12초(가끔 48초) 걸려 통합 대시보드 점검이 밀렸다.
+   같은 자료를 시트 API 로 한 번에 받으면 1초 안팎이다 (2026-12-30). API 가 실패하면 예전 방식으로 읽는다. */
+const UP_LOG_ROWS = 15;
+
+function readUpload_() {
+  const t0 = Date.now();
+  let r;
+  try { r = readUploadApi_(); r.via = 'api'; }
+  catch (e) {
+    console.warn('시트 API 읽기 실패 → 예전 방식으로 읽음: ' + e);
+    r = readUploadApp_(); r.via = 'app';
+  }
+  r.ms = Date.now() - t0;
+  return r;
+}
+
+function readUploadApi_() {
+  const res = Sheets.Spreadsheets.get(SHEET_ID, {
+    ranges: ["'" + UP_TAB + "'!A1:Q", "'" + UP_LOG_TAB + "'!B1:H"],
+    fields: 'sheets(properties.title,data.rowData.values(formattedValue,note))'
+  });
+  const rowsOf = function (title) {
+    const s = (res.sheets || []).filter(function (x) { return x.properties.title === title; })[0];
+    if (!s) throw new Error("'" + title + "' 탭을 받지 못함");
+    return ((s.data || [])[0] || {}).rowData || [];
+  };
+  const cells = function (row, width, key) {
+    const out = [];
+    for (let i = 0; i < width; i++) out.push(((row.values || [])[i] || {})[key] || '');
+    return out;
+  };
+  const list = rowsOf(UP_TAB);
+  if (!list.length) throw new Error('작업리스트가 비어 있음');
+  return {
+    v: list.map(function (r) { return cells(r, UP_BEAT_COL + 1, 'formattedValue'); }),
+    notes: list.map(function (r) { return cells(r, UP_BEAT_COL + 1, 'note').slice(UC.sched[0], UC.sched[0] + 4); }),
+    logs: lastLogs_(rowsOf(UP_LOG_TAB).map(function (r) { return cells(r, 7, 'formattedValue'); }))
+  };
+}
+
+function readUploadApp_() {
   const ss = SpreadsheetApp.openById(SHEET_ID);
   const sh = ss.getSheetByName(UP_TAB);
   if (!sh) throw new Error("'" + UP_TAB + "' 탭이 없습니다");
   const last = sh.getLastRow();
-  const width = Math.max(sh.getLastColumn(), 16);
-  const v = sh.getRange(1, 1, last, width).getDisplayValues();
-  const headerIdx = findHeader_(v);
-  const start = headerIdx + 1;                                   // 0부터 센 첫 데이터 줄
-  const notes = last > start ? sh.getRange(start + 1, UC.sched[0] + 1, last - start, 4).getNotes() : [];
+  const lg = ss.getSheetByName(UP_LOG_TAB);
+  return {
+    v: sh.getRange(1, 1, last, UP_BEAT_COL + 1).getDisplayValues(),
+    notes: sh.getRange(1, UC.sched[0] + 1, last, 4).getNotes(),
+    logs: lg && lg.getLastRow() >= 1 ? lastLogs_(lg.getRange(1, 2, lg.getLastRow(), 7).getDisplayValues()) : []
+  };
+}
+
+/** 수식 칸 때문에 마지막 줄이 실제 기록보다 아래로 잡힌다 → 프로그램처럼 이름(B열) 기준으로 마지막 기록을 찾는다. 1행은 뺀다 */
+function lastLogs_(rows) {
+  let n = rows.length;
+  while (n && !String(rows[n - 1][0]).trim()) n--;
+  return rows.slice(Math.max(1, n - UP_LOG_ROWS), Math.max(1, n));
+}
+
+function uploadStatus_() {
+  const src = readUpload_();
+  const v = src.v;
+  const start = findHeader_(v) + 1;                              // 0부터 센 첫 데이터 줄
   const now = Date.now();
 
   const ready = [], reserved = [], done = [];
@@ -81,7 +136,7 @@ function uploadStatus_() {
         continue;
       }
       incomplete.push({ idx: s, date: parseUpDate_(cell), cell: cell.trim(),
-                        captcha: /캡챠|캡차/.test((notes[i - start] || [])[s] || '') });
+                        captcha: /캡챠|캡차/.test((src.notes[i] || [])[s] || '') });
     }
     const remainRaw = String(row[UC.remain] || '').trim();
     const base = { row: i + 1, no: row[UC.no], name: row[UC.name], cafe: row[UC.cafe], board: row[UC.board],
@@ -118,16 +173,8 @@ function uploadStatus_() {
   // 작업로그 최근 기록 (B 이름 · C 아이디(안 보냄) · D 카페 · E 게시판 · F 남은 수 · G URL 또는 실패 이유 · H 시각)
   const logs = [];
   let lastLogAt = null;
-  const lg = ss.getSheetByName(UP_LOG_TAB);
-  // 수식 칸 때문에 getLastRow() 가 실제 기록보다 아래로 잡힌다 → 프로그램처럼 B열(이름) 기준으로 마지막 기록을 찾는다
-  let lgLast = 0;
-  if (lg && lg.getLastRow() >= 1) {
-    const col = lg.getRange(1, 2, lg.getLastRow(), 1).getDisplayValues();
-    for (let k = col.length - 1; k >= 0; k--) { if (String(col[k][0]).trim()) { lgLast = k + 1; break; } }
-  }
-  if (lgLast >= 2) {
-    const n = Math.min(lgLast - 1, 15);
-    lg.getRange(lgLast - n + 1, 2, n, 7).getDisplayValues().forEach(function (r) {
+  if (src.logs.length) {
+    src.logs.forEach(function (r) {
       if (!r[0] && !r[6]) return;
       const ok = /^https?:\/\//.test(String(r[5]).trim());
       logs.push({ name: r[0], cafe: r[2], board: r[3], ok: ok, url: ok ? String(r[5]).trim() : '', reason: ok ? '' : r[5], at: r[6] });
@@ -201,6 +248,7 @@ function uploadStatus_() {
   const nextUp = reserved.filter(function (t) { return !t.lateMin; })[0];
   return {
     generatedAt: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss'),
+    readVia: src.via, readMs: src.ms,                        // 시트를 어떤 방식으로 몇 밀리초에 읽었는지 (느릴 때 확인용)
     level: level, reasons: reasons, program: program,
     counts: { ready: ready.length, reserved: reserved.length, done: done.length,
               captcha: captcha.length, error: errors.length, overdue: overdue.length },
