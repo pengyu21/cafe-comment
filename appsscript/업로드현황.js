@@ -51,8 +51,9 @@ function getUploadData(force) {
 }
 
 /* 시트 읽기 — { v: 작업리스트 글자들, notes: 줄마다 J~M 메모, logs: 작업로그 마지막 15줄(B~H) }
-   SpreadsheetApp 은 저장된 결과가 없을 때 7~12초(가끔 48초) 걸려 통합 대시보드 점검이 밀렸다.
-   같은 자료를 시트 API 로 한 번에 받으면 1초 안팎이다 (2026-12-30). API 가 실패하면 예전 방식으로 읽는다. */
+   2026-12-30 구글 서버 안에서 잰 시간: 시트 API 를 주소로 직접 받기 0.4초 / SpreadsheetApp 3~4초 / 고급 서비스(Sheets.…) 8초.
+   그래서 직접 받는다. 실패하면 SpreadsheetApp 으로 읽는다.
+   appsscript.json 의 Sheets 고급 서비스는 코드에서 부르지 않지만, 시트 API 를 켜 두는 역할이라 지우지 말 것. */
 const UP_LOG_ROWS = 15;
 
 function readUpload_() {
@@ -68,10 +69,12 @@ function readUpload_() {
 }
 
 function readUploadApi_() {
-  const res = Sheets.Spreadsheets.get(SHEET_ID, {
-    ranges: ["'" + UP_TAB + "'!A1:Q", "'" + UP_LOG_TAB + "'!B1:H"],
-    fields: 'sheets(properties.title,data.rowData.values(formattedValue,note))'
-  });
+  const url = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID +
+    '?ranges=' + encodeURIComponent("'" + UP_TAB + "'!A1:Q") + '&ranges=' + encodeURIComponent("'" + UP_LOG_TAB + "'!B1:H") +
+    '&fields=' + encodeURIComponent('sheets(properties.title,data.rowData.values(formattedValue,note))');
+  const got = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (got.getResponseCode() !== 200) throw new Error('HTTP ' + got.getResponseCode() + ' ' + got.getContentText().slice(0, 200));
+  const res = JSON.parse(got.getContentText());
   const rowsOf = function (title) {
     const s = (res.sheets || []).filter(function (x) { return x.properties.title === title; })[0];
     if (!s) throw new Error("'" + title + "' 탭을 받지 못함");
